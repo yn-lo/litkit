@@ -11,6 +11,8 @@
 #   downgrade the claim or mark [待引证]; state limitations once, in the limitations subsection
 # - Results present themes and quotations only: no literature comparison, no new concept definitions
 # - Tag every quotation with role + ID (e.g. P-12, F-03, N-02); keep prefixes consistent throughout
+# - Methods state rules only; Results first reveals outputs (final sample size, non-enrolment, event counts,
+#   agreement values, case IDs) — do not report these in Methods
 
 paper_type: qualitative
 lang: en
