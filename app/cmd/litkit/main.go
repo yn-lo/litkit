@@ -60,7 +60,11 @@ func main() {
 
 // run 执行 CLI 并返回退出码（避免 os.Exit 跳过 defer）。
 func run() int {
-	d := loadDeps()
+	d, err := loadDeps()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "错误:", err)
+		return 1
+	}
 	defer d.Close()
 	if err := newRootCmd(d).Execute(); err != nil {
 		var pe *paramError

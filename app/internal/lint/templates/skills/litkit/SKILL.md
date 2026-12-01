@@ -69,13 +69,14 @@ litkit fetch Kxq             # 或 litkit fetch 10.1000/xyz
 - 默认基于摘要写作；仅当需要核对具体实验细节/原文数据时取全文
 - 流程：Unpaywall OA → Sci-Hub 兜底 → PDF 落盘 `WORK_DIR/downloads/` → 全文入库缓存
 - 需 `LITKIT_UNPAYWALL_EMAIL`；库中已缓存时零网络返回
+- PDF 下载拒绝本机、私网和链路本地地址（含重定向目标），防止 SSRF
 
 ### 论文撰写
 
 详见 `references/manuscript-writing.md`。
 
 - 手稿文件（`manuscript/*.md`）**仅含正文**，不写摘要、关键词、参考文献列表
-- 引用用 `[@<citeKey>]` 占位符，不展开元数据
+- 引用用 `[@<citeKey>]` 占位符，不展开元数据；行内代码、围栏代码和缩进代码中的占位符保持字面量，不查库、不渲染
 - **动笔前必须先读** `.litkit/<type-lang>/manuscript-spec.yaml` 顶部注释；所有字数、引用、章节与格式阈值以它为准
 - **撰写工作流**（立意 → 撰写/边写边检索 → 回填复核 → 验证）见 `references/manuscript-writing.md`；
   核心原则：文献提供事实、作者提供逻辑与综合；**事实断言必须可溯源**，缺支撑时以 `[待引证]` 占位
@@ -97,7 +98,7 @@ litkit manuscript draft.md --preview
 litkit manuscript draft.md --lang zh -s gb7714-2025 [--docx]
 ```
 
-- 校对版产物 `{base}_{ts}.preview.md`；投稿版产物 `{base}_{ts}.md` + `.bib` + `.ris`（`--docx` 另出 `.docx`，需 Pandoc）
+- 校对版产物 `{base}_{ts}.preview.md`；投稿版产物 `{base}_{ts}.md` + `.bib` + `.ris`（`--docx` 另出 `.docx`，需 Pandoc）；BibTeX 键冲突时自动追加确定性后缀
 - 投稿版前置 `litkit verify --mode final` 全过；回复中说明本次生成的是哪一版
 - `litkit styles list` 查看内置样式与 `WORK_DIR/styles/*.csl`；`litkit styles export apa` 导出自定义
 
@@ -149,9 +150,9 @@ litkit verify manuscript/*.md --type <type> --lang <lang> --mode final --report 
 ```
 
 - 作用：逐句评"引用句 ↔ 该文献摘要"的**吻合度**（0~1），能抓结论不符、数字编造、过度归因
-- 前置：凭据推荐直接写 `.litkit/verifier_models.json` 每模型 `api_key`/`base_url`（该副本勿提交 git，运行时有明文提示），
-  也可走 env 回落：全局 `LITKIT_LLM_API_KEY`/`LITKIT_LLM_BASE_URL` 或按模型 `LITKIT_LLM_API_KEY_<模型ID大写>`（如 `deepseek-chat` → `LITKIT_LLM_API_KEY_DEEPSEEK_CHAT`）；优先级 JSON > 按模型 env > 全局 env；
-  启用条件：`models[].enabled=true` 且有 `api_key` 即自动生效（无总开关，全禁用 = 不发远程调用）；
+- 前置：API key **只能走环境变量**，`.litkit/verifier_models.json` 禁止明文 `api_key`。
+  可用全局 `LITKIT_LLM_API_KEY`/`LITKIT_LLM_BASE_URL` 或按模型 `LITKIT_LLM_API_KEY_<模型ID大写>`（如 `deepseek-chat` → `LITKIT_LLM_API_KEY_DEEPSEEK_CHAT`）；优先级：按模型 env > 全局 env；
+  启用条件：`models[].enabled=true` 且对应环境变量提供 key 即自动生效（无总开关，全禁用 = 不发远程调用）；
   `.litkit/verifier_models.json` **至少启用 2 个模型**（`enabled: true`，多模型共识 `min_models: 2`），每模型可调 `temperature`/`max_tokens`/`extra_body`（透传请求体，如 `enable_thinking`/`reasoning_effort`）
 - 默认全禁用（避免意外远程调用）；未配置时静默跳过，不报错。被引文献须有摘要才参与评分
 - **边界**：锚点驱动，只评**已含 `[@citeKey]` 的句子**——检不出"该引而没引"；

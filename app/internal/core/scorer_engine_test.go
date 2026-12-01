@@ -118,6 +118,17 @@ func TestScorerEngine_EnabledNoKey_ReturnsNil(t *testing.T) {
 	}
 }
 
+func TestScorerEngine_NilCredentialsDisablesUnkeyedModels(t *testing.T) {
+	cfg := &VerifierModels{
+		PromptVersion: "v1",
+		Models:        []ModelConfig{{ID: "gpt-4o", Enabled: true}},
+		Scoring:       DefaultScoringConfig(),
+	}
+	if engine := NewScorerEngine(newTestStore(t), cfg, nil, 0, nil); !engine.IsDisabled() {
+		t.Fatal("nil creds 且无运行时 key 时应禁用而不是 panic")
+	}
+}
+
 // ---- 缓存命中 ----
 
 func TestScorerEngine_CacheHit_ReturnsImmediately(t *testing.T) {

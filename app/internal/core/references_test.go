@@ -175,6 +175,33 @@ func TestFormatBibTeX_KeyFallback(t *testing.T) {
 	}
 }
 
+func TestBibTeXFromPapers_UniqueDeterministicKeys(t *testing.T) {
+	p1 := sampleJournal()
+	p1.CiteKey = ""
+	p2 := p1
+	p2.Title = "Another paper"
+	p3 := p1
+	p3.CiteKey = "Same_Key"
+	p4 := p1
+	p4.CiteKey = "SameKey"
+	p5 := model.Paper{CiteKey: "{}"}
+	got := BibTeXFromPapers([]model.Paper{p1, p2, p3, p4, p5})
+	for _, want := range []string{
+		"@article{Vaswani2017,",
+		"@article{Vaswani2017_2,",
+		"@article{SameKey,",
+		"@article{SameKey_2,",
+		"@misc{ref,",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("BibTeX 缺少唯一键 %q：\n%s", want, got)
+		}
+	}
+	if again := BibTeXFromPapers([]model.Paper{p1, p2, p3, p4, p5}); again != got {
+		t.Fatal("相同输入应生成确定性 BibTeX 键")
+	}
+}
+
 func TestFormatRIS_FieldComplete(t *testing.T) {
 	got := FormatRIS(sampleJournal())
 	for _, want := range []string{

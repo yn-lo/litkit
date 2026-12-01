@@ -80,10 +80,11 @@ func newLibAddCmd(d *deps) *cobra.Command {
 DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘要）。`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			st, f := d.Store(), d.fetcher
-			if st == nil {
-				return noStoreError()
+			st, err := d.OpenStore()
+			if err != nil {
+				return err
 			}
+			f := d.fetcher
 			hardAbstract, _ := cmd.Flags().GetBool("require-abstract")
 			idType, ident, idErr := identifierFromFlags(cmd)
 			if idErr != nil {
@@ -226,9 +227,9 @@ func newLibGetCmd(d *deps) *cobra.Command {
 		Short: "按一个或多个 citeKey 查询库内文献条目（含摘要等完整信息）",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			st := d.Store()
-			if st == nil {
-				return noStoreError()
+			st, err := d.OpenStore()
+			if err != nil {
+				return err
 			}
 			found, miss, err := st.GetByCiteKeys(args)
 			if err != nil {
@@ -262,9 +263,9 @@ func newLibListCmd(d *deps) *cobra.Command {
 		Use:   "list",
 		Short: "列出库内论文（默认按年份倒序，精简视图）",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			st := d.Store()
-			if st == nil {
-				return noStoreError()
+			st, err := d.OpenStore()
+			if err != nil {
+				return err
 			}
 			source, _ := cmd.Flags().GetString("source")
 			sortBy, _ := cmd.Flags().GetString("sort")
@@ -301,9 +302,9 @@ func newLibSearchCmd(d *deps) *cobra.Command {
 		Short: "本地库关键词检索（标题/作者/摘要，FR-LIB-04；默认精简视图）",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			st := d.Store()
-			if st == nil {
-				return noStoreError()
+			st, err := d.OpenStore()
+			if err != nil {
+				return err
 			}
 			limit, _ := cmd.Flags().GetInt("limit")
 			offset, _ := cmd.Flags().GetInt("offset")
@@ -334,10 +335,11 @@ func newLibRmCmd(d *deps) *cobra.Command {
 		Short:   "删除一篇论文及其引用标记，并清理已下载的 PDF",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			st, cfg := d.Store(), d.cfg
-			if st == nil {
-				return noStoreError()
+			st, err := d.OpenStore()
+			if err != nil {
+				return err
 			}
+			cfg := d.cfg
 			// 先取条目拿到规范 citeKey（输入可能大小写不一致），删除后清理其 PDF 产物。
 			paper, err := st.GetByCiteKey(args[0])
 			if err != nil {
@@ -369,9 +371,9 @@ func newLibStatsCmd(d *deps) *cobra.Command {
 		Use:   "stats",
 		Short: "文献库统计",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			st := d.Store()
-			if st == nil {
-				return noStoreError()
+			st, err := d.OpenStore()
+			if err != nil {
+				return err
 			}
 			s, err := st.Stats()
 			if err != nil {
@@ -387,9 +389,9 @@ func newLibPathCmd(d *deps) *cobra.Command {
 		Use:   "path",
 		Short: "打印文献库文件路径",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			st := d.Store()
-			if st == nil {
-				return noStoreError()
+			st, err := d.OpenStore()
+			if err != nil {
+				return err
 			}
 			return printJSON(struct {
 				Path string `json:"path"`

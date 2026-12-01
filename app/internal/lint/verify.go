@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ type Report struct {
 	ManualChecklist []string                 `json:"manualChecklist,omitempty"`
 	CitationRefs    *CitationRelevanceReport `json:"citationRefs,omitempty"` // 引用评分报告（可选）
 	Recency         *RecencySummary          `json:"recency,omitempty"`      // 引用时效分档统计（R5.8）
+	Retractions     *RetractionSummary       `json:"retractions,omitempty"`  // 撤稿检查状态（R5.7）
 	// FixHint 存在可自动修正的违规时的下一步动作建议（如 "litkit fix chapter1.md"）。
 	// 避免 AI 看到 R3.1/R3.2 类违规就逐行手改标点。
 	FixHint string `json:"fixHint,omitempty"`
@@ -151,11 +153,13 @@ func ruleEnabled(rule Rule, opts Options) bool {
 // Run 对单个 Source 执行验证（纯函数，无 IO）。
 func Run(src *Source, spec *ManuscriptSpec, opts Options) FileReport {
 	rep := FileReport{Path: src.Path, Violations: []Violation{}}
+	checkSrc := *src
+	checkSrc.Body = markdownTextForCheck(src.Body)
 	for _, rule := range AllRules() {
 		if rule.Check == nil || !ruleEnabled(rule, opts) {
 			continue
 		}
-		for _, v := range rule.Check(src, spec) {
+		for _, v := range rule.Check(&checkSrc, spec) {
 			v.Fixable = rule.Fix != nil
 			rep.Violations = append(rep.Violations, v)
 		}
@@ -200,7 +204,7 @@ func RunFiles(paths []string, spec *ManuscriptSpec, opts Options) (Report, error
 		report.ExitHint = exitPass
 	}
 	report.Passed = report.ExitHint == exitPass
-	setFixHint(&report)
+	setFixHint(&report, spec)
 	// M 类规则（无法自动判定）固定输出人工核对提示。
 	report.ManualChecklist = []string{
 		"数据一致性：核对正文数据与表格/图片是否一致",
@@ -211,7 +215,7 @@ func RunFiles(paths []string, spec *ManuscriptSpec, opts Options) (Report, error
 
 // setFixHint 汇总可自动修正的违规，生成 `litkit fix` 建议命令（fixHint 字段）。
 // 只列确实含可修违规的文件，避免建议对无可修项的文件跑 fix。
-func setFixHint(report *Report) {
+func setFixHint(report *Report, spec *ManuscriptSpec) {
 	total := 0
 	paths := make([]string, 0, len(report.Files))
 	for _, f := range report.Files {
@@ -229,7 +233,11 @@ func setFixHint(report *Report) {
 	if total == 0 {
 		return
 	}
-	report.FixHint = fmt.Sprintf("%d 处可自动修正，先运行：litkit fix %s", total, strings.Join(paths, " "))
+	flags := ""
+	if spec != nil {
+		flags = fmt.Sprintf(" --lang %s --type %s", spec.Lang, spec.PaperType)
+	}
+	report.FixHint = fmt.Sprintf("%d 处可自动修正，先运行：litkit fix%s %s", total, flags, strings.Join(paths, " "))
 }
 
 // citeKeyPrefixes 与手稿反查前缀一致：这些 token 不是 citeKey（由 manuscript 阶段解析）。
@@ -279,10 +287,11 @@ func CheckCiteKeys(src *Source, store *storage.Store) []Violation {
 		for _, m := range citeRe.FindAllStringSubmatch(ln, -1) {
 			inner := strings.TrimSuffix(strings.TrimPrefix(m[0], "[@"), "]")
 			for _, key := range splitCiteKeys(inner) {
-				if checked[key] {
+				dedupKey := strings.ToLower(key)
+				if checked[dedupKey] {
 					continue
 				}
-				checked[key] = true
+				checked[dedupKey] = true
 				p, err := store.GetByCiteKey(key)
 				if err != nil {
 					out = append(out, Violation{
@@ -314,6 +323,17 @@ func CheckCiteKeys(src *Source, store *storage.Store) []Violation {
 // store 为 nil 时退化为纯规则验证，resolver 为 nil 时跳过撤稿。
 // 追加违规后按 A/S 方法重算 exitHint（R5.6/R5.7 属 A 类，R5.8/R5.9 属 S 类）。
 func RunFilesWithStore(paths []string, spec *ManuscriptSpec, opts Options, store *storage.Store, resolver RetractionResolver) (Report, error) {
+	return RunFilesWithStoreContext(context.Background(), paths, spec, opts, store, resolver)
+}
+
+// RunFilesWithStoreContext 在可取消 context 下执行查库与撤稿网络检查。
+func RunFilesWithStoreContext(ctx context.Context, paths []string, spec *ManuscriptSpec, opts Options, store *storage.Store, resolver RetractionResolver) (Report, error) {
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
+	if opts.PaperType == "" && spec != nil {
+		opts.PaperType = spec.PaperType
+	}
 	report, err := RunFiles(paths, spec, opts)
 	if err != nil {
 		return report, err
@@ -323,51 +343,77 @@ func RunFilesWithStore(paths []string, spec *ManuscriptSpec, opts Options, store
 		method[r.ID] = r.Method
 	}
 	// R5.6/R5.7/R5.8/R5.9（跨文件聚合，须拿到全部源码再统一查库）
-	var srcs []*Source
+	retractionUnknown := false
 	if store != nil {
-		srcs = make([]*Source, 0, len(paths))
-		for i := range report.Files {
-			src, perr := parseSourceWithSpec(report.Files[i].Path, spec)
-			if perr != nil {
-				return report, perr
-			}
-			srcs = append(srcs, src)
+		srcs, err := loadSourcesForChecks(report.Files, spec)
+		if err != nil {
+			return report, err
+		}
+		for i, src := range srcs {
 			if extraCheckEnabled(ruleCiteExists, opts) {
 				report.Files[i].Violations = append(report.Files[i].Violations, CheckCiteKeys(src, store)...)
 			}
 		}
-		// 撤稿/时效/自引均跨文件聚合：同一 citeKey 只在首次出现处报一条
-		if resolver != nil && extraCheckEnabled(ruleRetracted, opts) {
-			for _, h := range checkRetractions(srcs, store, resolver) {
-				report.Files[h.file].Violations = append(report.Files[h.file].Violations, h.v)
-			}
+		if err := runStoreChecks(ctx, &report, srcs, store, spec, opts, resolver); err != nil {
+			return report, err
 		}
-		currencyOn := extraCheckEnabled(ruleCurrency, opts)
-		selfCiteOn := extraCheckEnabled(ruleSelfCite, opts)
-		if currencyOn || selfCiteOn {
-			health, recency := checkCitationHealth(srcs, store, spec, time.Now().Year())
-			for _, h := range health {
-				if (h.v.RuleID == ruleCurrency && currencyOn) || (h.v.RuleID == ruleSelfCite && selfCiteOn) {
-					report.Files[h.file].Violations = append(report.Files[h.file].Violations, h.v)
-				}
-			}
-			if currencyOn {
-				report.Recency = recency
-			}
-		}
+		retractionUnknown = report.Retractions != nil && report.Retractions.Unknown > 0
 	}
 	hasA, hasS := recomputeExitHint(method, report)
 	switch {
 	case hasA:
 		report.ExitHint = exitFixAndRerun
-	case hasS:
+	case hasS || retractionUnknown:
 		report.ExitHint = exitManualReview
 	default:
 		report.ExitHint = exitPass
 	}
 	report.Passed = report.ExitHint == exitPass
-	setFixHint(&report)
+	setFixHint(&report, spec)
 	return report, nil
+}
+
+func loadSourcesForChecks(files []FileReport, spec *ManuscriptSpec) ([]*Source, error) {
+	srcs := make([]*Source, 0, len(files))
+	for _, file := range files {
+		src, err := parseSourceWithSpec(file.Path, spec)
+		if err != nil {
+			return nil, err
+		}
+		// 查库/联网检查与纯规则使用同一 Markdown 保护口径，避免把示例代码误当真实引用。
+		src.Body = markdownTextForCheck(src.Body)
+		srcs = append(srcs, src)
+	}
+	return srcs, nil
+}
+
+func runStoreChecks(ctx context.Context, report *Report, srcs []*Source, store *storage.Store, spec *ManuscriptSpec, opts Options, resolver RetractionResolver) error {
+	// 撤稿/时效/自引均跨文件聚合：同一 citeKey 只在首次出现处报一条。
+	if resolver != nil && extraCheckEnabled(ruleRetracted, opts) {
+		violations, summary, err := checkRetractions(ctx, srcs, store, resolver)
+		if err != nil {
+			return err
+		}
+		report.Retractions = &summary
+		for _, h := range violations {
+			report.Files[h.file].Violations = append(report.Files[h.file].Violations, h.v)
+		}
+	}
+	currencyOn := extraCheckEnabled(ruleCurrency, opts)
+	selfCiteOn := extraCheckEnabled(ruleSelfCite, opts)
+	if !currencyOn && !selfCiteOn {
+		return nil
+	}
+	health, recency := checkCitationHealth(srcs, store, spec, time.Now().Year())
+	for _, h := range health {
+		if (h.v.RuleID == ruleCurrency && currencyOn) || (h.v.RuleID == ruleSelfCite && selfCiteOn) {
+			report.Files[h.file].Violations = append(report.Files[h.file].Violations, h.v)
+		}
+	}
+	if currencyOn {
+		report.Recency = recency
+	}
+	return nil
 }
 
 // extraCheckEnabled 查库/联网检查同样遵循注册表的规则、类别、语言、类型和模式筛选。

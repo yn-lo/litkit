@@ -52,19 +52,29 @@ func TestDedupPapers(t *testing.T) {
 	ps := []model.Paper{
 		{CiteKey: "a", Title: "A"},
 		{CiteKey: "a", Title: "A-dup"},
+		{CiteKey: "A", Title: "A-case-dup"},
 		{CiteKey: "b", Title: "B"},
 		{CiteKey: "", Title: "NoKey1"},
-		{CiteKey: "", Title: "NoKey2"},
+		{CiteKey: "   ", Title: "NoKey2"},
+		{CiteKey: "", Title: "NoKey3"},
 	}
 	got := dedupPapers(ps)
-	if len(got) != 4 {
-		t.Fatalf("去重后应为 4 篇（空 citeKey 不去重），got %d", len(got))
+	if len(got) != 5 {
+		t.Fatalf("去重后应为 5 篇（citeKey 不区分大小写，空 citeKey 不去重），got %d", len(got))
 	}
 	if got[0].Title != "A" {
 		t.Errorf("应保留首次出现的 A（got %q）", got[0].Title)
 	}
 	if got[0].Title == "A-dup" || got[1].Title == "A-dup" {
 		t.Errorf("重复 citeKey=a 的第二条应被丢弃：%+v", got)
+	}
+}
+
+func TestExportPapers_PropagatesStoreError(t *testing.T) {
+	want := errors.New("database unavailable")
+	d := &deps{storeErr: want}
+	if _, err := exportPapers(d, nil, "", true); !errors.Is(err, want) {
+		t.Fatalf("export 应传播存储初始化错误，got %v", err)
 	}
 }
 

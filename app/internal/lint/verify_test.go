@@ -102,6 +102,22 @@ func TestParseSource_BOMAndRefsHeading(t *testing.T) {
 	}
 }
 
+func TestParseSource_ReferencesHeadingRequiresKnownTitle(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "doc.md")
+	content := "# References to methods\n\n正文,内容。\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src, err := ParseSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.HasRefs || !bodyHas(src, "正文,内容。") {
+		t.Fatalf("普通 references 标题不应开始参考文献段: HasRefs=%v Body=%v", src.HasRefs, src.Body)
+	}
+}
+
 // TestR18_noWordFalsePositive 「代表1种」「发表3篇」中的表1/表3 不是图表引用。
 func TestR18_noWordFalsePositive(t *testing.T) {
 	fr := runContent(t, "# 标题\n\n本研究代表1种新方法，发表3篇论文。\n", DefaultSpec(), zhChapter())
@@ -188,18 +204,22 @@ func TestRule_R2_1(t *testing.T) {
 		content string
 		want    int // 期望 R2.1 违规数
 	}{
-		{"结果显示 p=0.030 显著。\n", 1},  // 小写 p
-		{"结果显示 P=0.3 显著。\n", 1},    // 小数位不足
-		{"结果显示 P=.030 显著。\n", 1},   // 缺前导零
-		{"结果显示 P=0.0003 显著。\n", 1}, // 应写 P<0.001
-		{"结果显示 P=0.030 显著。\n", 0},  // 正确（默认 3 位）
-		{"结果显示 P<0.001 显著。\n", 0},  // 正确
-		{"结果显示 P=0.006 显著。\n", 0},  // 正确（3 位）
-		{"结果显示 P=0.03 显著。\n", 1},   // 默认 3 位，仅 2 位违规
-		{"结果显示 P>0.0001 显著。\n", 0}, // 大于类保留原语义，不折叠、不补位
-		{"结果显示 P≥0.0001 显著。\n", 0}, // 大于类同理
-		{"结果显示 P>0.05 显著。\n", 0},   // 大于类不强制小数位
-		{"结果显示 p>0.05 显著。\n", 1},   // 大写规范仍适用于大于类
+		{"结果显示 p=0.030 显著。\n", 1},   // 小写 p
+		{"结果显示 P=0.3 显著。\n", 1},     // 小数位不足
+		{"结果显示 P=.030 显著。\n", 1},    // 缺前导零
+		{"结果显示 P=0.0003 显著。\n", 0},  // 保留实际数值，不改写为 P<0.001
+		{"结果显示 P=0.0014 显著。\n", 0},  // 不四舍五入
+		{"结果显示 P<0.03 显著。\n", 1},    // 少于最少小数位，补零但不改数值
+		{"结果显示 P<=.0003 显著。\n", 1},  // 仅补前导零
+		{"结果显示 P<=0.0003 显著。\n", 0}, // 合法边界表达
+		{"结果显示 P=0.030 显著。\n", 0},   // 正确（默认 3 位）
+		{"结果显示 P<0.001 显著。\n", 0},   // 正确
+		{"结果显示 P=0.006 显著。\n", 0},   // 正确（3 位）
+		{"结果显示 P=0.03 显著。\n", 1},    // 默认 3 位，仅 2 位违规
+		{"结果显示 P>0.0001 显著。\n", 0},  // 大于类保留原语义，不折叠、不补位
+		{"结果显示 P≥0.0001 显著。\n", 0},  // 大于类同理
+		{"结果显示 P>0.05 显著。\n", 0},    // 大于类不强制小数位
+		{"结果显示 p>0.05 显著。\n", 1},    // 大写规范仍适用于大于类
 	}
 	for _, c := range cases {
 		fr := runContent(t, c.content, DefaultSpec(), zhDraft())
@@ -568,6 +588,21 @@ func TestRule_R5_3(t *testing.T) {
 	got = violationsOf(fr, "R5.3")
 	if len(got) != 1 || got[0].Line != 0 {
 		t.Errorf("同一 key 应去重计 1 篇而总数不足违规，got %v", got)
+	}
+}
+
+func TestRule_R5_3_groupedKeys(t *testing.T) {
+	spec := DefaultSpec()
+	spec.Citation.Count = []int{2, 5}
+	fr := runContent(t, "引用一组[@a,b]。\n", spec, zhFinal())
+	if got := violationsOf(fr, "R5.3"); len(got) != 0 {
+		t.Fatalf("引用组应拆成两篇计数: %v", got)
+	}
+
+	spec.Citation.Count = []int{2, 5}
+	fr = runContent(t, "同一文献[@a,A]。\n", spec, zhFinal())
+	if got := violationsOf(fr, "R5.3"); len(got) != 1 {
+		t.Fatalf("citeKey 大小写变体应去重为一篇: %v", got)
 	}
 }
 

@@ -76,6 +76,7 @@ func RenderMarkdown(rep *Report, spec *ManuscriptSpec, meta ReportMeta) string {
 		writeFileSection(&b, f, stats[i], spec, ruleByID)
 	}
 	writeRecency(&b, rep.Recency)
+	writeRetractions(&b, rep.Retractions)
 	writeCitationRefs(&b, rep.CitationRefs)
 	writeManualChecklist(&b, rep.ManualChecklist)
 	writeNextSteps(&b, rep)
@@ -235,6 +236,19 @@ func writeRecency(b *strings.Builder, r *RecencySummary) {
 	writef(b, "- 超过 5 年：%d 篇；超过 10 年：%d 篇\n", r.Over5, r.Over10)
 	if r.Note != "" {
 		writef(b, "- %s\n", r.Note)
+	}
+	b.WriteString("\n")
+}
+
+// writeRetractions 输出撤稿检查状态；unknown 必须显式提示人工复核。
+func writeRetractions(b *strings.Builder, r *RetractionSummary) {
+	if r == nil || r.Checked+r.Skipped+r.Unknown == 0 {
+		return
+	}
+	b.WriteString("## 撤稿检查\n\n")
+	writef(b, "- 已查询：%d 篇；跳过：%d 篇；状态未知：%d 篇\n", r.Checked, r.Skipped, r.Unknown)
+	if r.Unknown > 0 {
+		writef(b, "- 以下文献未能确认撤稿状态，请检查网络后重跑：%s\n", strings.Join(r.UnknownCiteKeys, "、"))
 	}
 	b.WriteString("\n")
 }

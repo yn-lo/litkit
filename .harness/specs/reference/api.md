@@ -95,7 +95,7 @@ litkit fetch <cite_key|doi>
 流程：Unpaywall 按 DOI 解析 OA PDF（需 `LITKIT_UNPAYWALL_EMAIL`）→ 未命中则 Sci-Hub
 兜底（默认开启，`LITKIT_SCI_HUB_URL` 可配，失败静默）→ PDF 落盘
 `<WORK_DIR>/downloads/<citeKey>.pdf` → 抽取全文缓存入库（`papers.fulltext`）。
-库中已有全文缓存时直接返回（零网络）。扫描版 PDF 无文本层，抽取返回空文本。
+库中已有全文缓存时直接返回（零网络）。扫描版 PDF 无文本层，抽取返回空文本。PDF 下载对公网地址及每次重定向目标做 SSRF 校验，拒绝本机、私网和链路本地地址；仅显式配置的受信任私网地址允许访问。
 
 ```
 litkit sources
@@ -121,7 +121,7 @@ litkit manuscript <draft.md> [--lang zh|en] [-s style] [--preview] [--docx] [-o 
 
 产物：`{base}_{ts}.md`（正文 + 文末参考文献列表）+ `{base}_{ts}.bib` + `{base}_{ts}.ris` +（可选）`{base}_{ts}.docx`；`--preview` 时额外产出 `{base}_{ts}.preview.md`。`ts` 为时间戳（精确到毫秒，统一格式 `20060102_150405_000`），`base` 为输入文件名去除扩展名。所有产物共用一个时间戳。
 
-正式引用样式统一由 CSL 引擎渲染（内置样式经 `go:embed` 随二进制分发）。裸句柄支持单引 `[@AAA]` 和组合 `[@AAA,BBB]`；相邻引用作为一个引用簇交给 CSL 排序/合并（GB/T 如 `[1-3]`，APA 如 `(A, 2020; B, 2021)`）。带前缀的 `[@title:...]` 等标识符中的逗号保留原义。
+正式引用样式统一由 CSL 引擎渲染（内置样式经 `go:embed` 随二进制分发）。裸句柄支持单引 `[@AAA]` 和组合 `[@AAA,BBB]`；相邻引用作为一个引用簇交给 CSL 排序/合并（GB/T 如 `[1-3]`，APA 如 `(A, 2020; B, 2021)`）。带前缀的 `[@title:...]` 等标识符中的逗号保留原义。行内代码、围栏代码与缩进代码区域保持字面量，不解析其中的占位符；同一 token 在一次解析中只反查一次。多文件产物采用暂存后提交，写入失败时保留已有产物并清理临时文件。
 
 ```
 litkit styles list
@@ -326,9 +326,9 @@ AI 应先跑 `litkit fix` 再重跑 verify，不要逐行手改标点。
 | LITKIT_SEARCH_SOURCES | 可选 | 默认检索源白名单（逗号分隔；空=全部注册源）；显式 `-s` 时覆盖 |
 | LITKIT_SEARCH_EXCLUDE_SOURCES | 可选 | 默认排除源（逗号分隔）；仅作用于未显式 `-s` 的检索 |
 | LITKIT_PROXY_URL | 可选 | 显式代理（http/https/socks5）；设置后所有外呼统一走代理；不设置则直连并尊重标准 HTTPS_PROXY 环境变量 |
-| LITKIT_LLM_API_KEY | 引用评分必需（FR-LINT-08） | LLM 评分的全局 API key（回落值）。推荐直接在 .litkit/verifier_models.json 每模型 api_key/base_url 明文配置（工作目录副本勿提交 git），JSON 优先于 env |
+| LITKIT_LLM_API_KEY | 引用评分必需（FR-LINT-08） | LLM 评分的全局 API key（回落值）。仅接受环境变量注入；`.litkit/verifier_models.json` 禁止明文 api_key |
 | LITKIT_LLM_BASE_URL | 可选 | 全局 LLM API base URL（回落值；JSON 每模型 base_url 优先） |
-| LITKIT_LLM_API_KEY_<模型ID> | 可选 | 按模型 env 回落 key；命名约定：模型 id 大写、非字母数字转下划线（如 deepseek-chat → LITKIT_LLM_API_KEY_DEEPSEEK_CHAT）；优先级：JSON api_key > 按模型 env > 全局 env |
+| LITKIT_LLM_API_KEY_<模型ID> | 可选 | 按模型 env key；命名约定：模型 id 大写、非字母数字转下划线（如 deepseek-chat → LITKIT_LLM_API_KEY_DEEPSEEK_CHAT）；优先级：按模型 env > 全局 env |
 | LITKIT_LLM_BASE_URL_<模型ID> | 可选 | 按模型 env 回落 base URL（JSON base_url 优先） |
 | LITKIT_LLM_TIMEOUT_MS | 可选 | LLM 单次评分超时（默认 30000） |
 

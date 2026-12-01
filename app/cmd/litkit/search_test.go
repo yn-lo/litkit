@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -129,7 +131,7 @@ func TestValidatePaging(t *testing.T) {
 	}
 }
 
-// TestSourceErrors_ExcludesStorage：本地入库错误不算检索源失败，不影响退出码判定。
+// TestSourceErrors_ExcludesStorage：本地入库错误不算检索源失败，但必须独立影响退出码。
 func TestSourceErrors_ExcludesStorage(t *testing.T) {
 	in := []model.SourceError{
 		{Source: "pubmed", Error: "HTTP 500"},
@@ -138,6 +140,17 @@ func TestSourceErrors_ExcludesStorage(t *testing.T) {
 	got := sourceErrors(in)
 	if len(got) != 1 || got[0].Source != "pubmed" {
 		t.Fatalf("应仅保留检索源错误，got %+v", got)
+	}
+}
+
+func TestSearcherFailsWhenStorageUnavailable(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := &deps{cfg: &config.Config{WorkDir: blocker}}
+	if _, err := d.Searcher(); err == nil {
+		t.Fatal("文献库初始化失败时正式检索不得降级为不入库")
 	}
 }
 
@@ -158,12 +171,12 @@ func TestSearchOutcomeError(t *testing.T) {
 	if err := searchOutcomeError(zeroResult); !errors.As(err, &ee) || ee.code != exitCodePartialFailure {
 		t.Errorf("有源成功（零结果）应映射退出码 3，got %v", err)
 	}
-	// 仅 storage 错误 → 不算源失败
+	// 仅 storage 错误 → 运行失败，不能静默成功。
 	storeOnly := model.NewSearchResult()
 	storeOnly.Total = 1
 	storeOnly.Errors = []model.SourceError{{Source: "storage", Error: "入库失败"}}
-	if err := searchOutcomeError(storeOnly); err != nil {
-		t.Errorf("storage 错误不应导致非零退出码，got %v", err)
+	if err := searchOutcomeError(storeOnly); err == nil || exitCodeOf(err) != 1 {
+		t.Errorf("storage 错误应返回退出码 1，got %v", err)
 	}
 	// 全部源失败 → 普通错误（退出码 1）
 	all := model.NewSearchResult()

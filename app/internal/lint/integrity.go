@@ -5,7 +5,8 @@
 //   - R5.8 引用时效：查库取文献年份，跨度过大提示（默认 10 年）
 //   - R5.9 自引比例：查库取作者，超过上限提示（默认 15%）
 //
-// 网络失败静默跳过（不阻断验证）；无 DOI / 无文献年份 / 未配置自引作者时对应项跳过。
+// 撤稿网络失败记录为 unknown 并要求人工复核；context 取消直接中断。
+// 无 DOI / 无文献年份 / 未配置自引作者时对应项跳过。
 
 package lint
 
@@ -26,6 +27,14 @@ type RetractionStatus struct {
 	Label         string `json:"label,omitempty"`         // 声明类型（Retraction）
 }
 
+// RetractionSummary 汇总撤稿检查状态，避免把查询失败误表示为已通过。
+type RetractionSummary struct {
+	Checked         int      `json:"checked"` // 已成功查询（含已撤稿与未撤稿）
+	Skipped         int      `json:"skipped"` // 无 DOI 或本地库无对应文献
+	Unknown         int      `json:"unknown"` // 网络/解析失败，状态未确认
+	UnknownCiteKeys []string `json:"unknownCiteKeys,omitempty"`
+}
+
 // RetractionResolver 解析文献 DOI 的撤稿状态（网络 IO，由入口层注入实现）。
 type RetractionResolver interface {
 	Resolve(ctx context.Context, doi string) (RetractionStatus, error)
@@ -42,13 +51,14 @@ const defaultSelfCiteRatio = 0.15
 
 // checkRetractions 对全文（多文件）聚合校验正文引用的 DOI 是否已被撤稿（R5.7）。
 //
-// store 或 resolver 为 nil 时跳过。网络失败 / 无 DOI 静默跳过，不阻断验证。
+// store 或 resolver 为 nil 时跳过。网络失败记为 unknown；ctx 取消直接返回错误。
 // 撤稿属 A 类：命中即需修复（替换文献）。
 // 与 R5.8/R5.9 同构：按 citeKey 全局去重，同一篇撤稿文献只在首次出现处报一条
 // （避免多文件书稿中同一被撤稿文献被多处引用时重复报）。
-func checkRetractions(srcs []*Source, store *storage.Store, resolver RetractionResolver) []healthViolation {
+func checkRetractions(ctx context.Context, srcs []*Source, store *storage.Store, resolver RetractionResolver) ([]healthViolation, RetractionSummary, error) {
+	var summary RetractionSummary
 	if store == nil || resolver == nil {
-		return nil
+		return nil, summary, nil
 	}
 	var out []healthViolation
 	checked := map[string]bool{}
@@ -58,18 +68,34 @@ func checkRetractions(srcs []*Source, store *storage.Store, resolver RetractionR
 			for _, m := range citeRe.FindAllString(ln, -1) {
 				inner := strings.TrimSuffix(strings.TrimPrefix(m, "[@"), "]")
 				for _, key := range splitCiteKeys(inner) {
-					if checked[key] {
+					dedupKey := strings.ToLower(key)
+					if checked[dedupKey] {
 						continue
 					}
-					checked[key] = true
+					checked[dedupKey] = true
+					if err := ctx.Err(); err != nil {
+						return nil, summary, err
+					}
 					p, err := store.GetByCiteKey(key)
-					if err != nil || p == nil || p.DOI == "" {
-						continue // 缺失由 R5.6 覆盖；无 DOI 无法查撤稿
+					if err != nil {
+						summary.Unknown++
+						summary.UnknownCiteKeys = append(summary.UnknownCiteKeys, key)
+						continue
 					}
-					st, rerr := resolver.Resolve(context.Background(), p.DOI)
+					if p == nil || p.DOI == "" {
+						summary.Skipped++ // 缺失由 R5.6 覆盖；无 DOI 无法查撤稿
+						continue
+					}
+					st, rerr := resolver.Resolve(ctx, p.DOI)
 					if rerr != nil {
-						continue // 网络失败不阻断验证，静默跳过
+						if ctx.Err() != nil {
+							return nil, summary, ctx.Err()
+						}
+						summary.Unknown++
+						summary.UnknownCiteKeys = append(summary.UnknownCiteKeys, key)
+						continue
 					}
+					summary.Checked++
 					if st.Retracted {
 						out = append(out, healthViolation{fi, Violation{
 							RuleID:     ruleRetracted,
@@ -82,7 +108,7 @@ func checkRetractions(srcs []*Source, store *storage.Store, resolver RetractionR
 			}
 		}
 	}
-	return out
+	return out, summary, nil
 }
 
 // citeOrigin 某 citeKey 首次出现位置（文件索引 + 行号）。

@@ -39,6 +39,11 @@ type searchOutputFull struct {
 func searchOutcomeError(res *model.SearchResult) error {
 	srcErrs := sourceErrors(res.Errors)
 	if len(srcErrs) == 0 {
+		for _, e := range res.Errors {
+			if e.Source == "storage" {
+				return fmt.Errorf("search: 文献入库失败: %s", e.Error)
+			}
+		}
 		return nil
 	}
 	if len(res.SourceResults) > 0 {
@@ -230,7 +235,11 @@ timeout）在 .env 设 LITKIT_PROXY_URL（如 http://127.0.0.1:7890）使全部�
 			// 探索模式不开库；正式检索按需打开文献库并回填 citeKey。
 			searcher := core.NewSearcher(reg, nil, cfg.DefaultMaxResults, cfg.SearchTimeoutMS)
 			if !noStore {
-				searcher = d.Searcher()
+				var err error
+				searcher, err = d.Searcher()
+				if err != nil {
+					return err
+				}
 			}
 			res, err := searcher.Search(cmd.Context(), query, opts)
 			if err != nil {
@@ -267,7 +276,7 @@ timeout）在 .env 设 LITKIT_PROXY_URL（如 http://127.0.0.1:7890）使全部�
 				}
 			}
 			// 部分源失败但部分成功：退出码 3（api.md §1.1）。
-			// 仅统计检索源错误；本地入库（storage）错误已在输出中可见，不算源失败。
+			// 源失败优先映射 3；仅入库失败时返回运行错误，避免静默成功。
 			return searchOutcomeError(res)
 		},
 	}

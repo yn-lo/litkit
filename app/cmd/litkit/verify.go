@@ -129,11 +129,14 @@ AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 
 			// 参数校验全部通过后才打开文献库（避免无效调用产生建库副作用）。
 			store, fetcher := d.Store(), d.fetcher
+			if d.storeErr != nil {
+				return d.storeErr
+			}
 			var retraction lint.RetractionResolver
 			if fetcher != nil {
 				retraction = retractionResolverAdapter{f: fetcher}
 			}
-			report, err := lint.RunFilesWithStore(args, spec, opts, store, retraction)
+			report, err := lint.RunFilesWithStoreContext(cmd.Context(), args, spec, opts, store, retraction)
 			if err != nil {
 				return fmt.Errorf("verify: %w", err)
 			}
@@ -224,7 +227,9 @@ func runCitationRelevance(ctx context.Context, paths []string, store *storage.St
 		fmt.Fprintf(os.Stderr, "litkit: 加载 verifier_models.json 失败: %v（跳过引用评分）\n", err)
 		return cr
 	}
-	warnPlainKeyModels(vm)
+	if vm == nil {
+		return cr
+	}
 
 	timeout := time.Duration(cfg.LLMTimeoutMS) * time.Millisecond
 	proxy, perr := httpclient.ParseProxyURL(cfg.ProxyURL)
@@ -305,20 +310,6 @@ func runCitationRelevance(ctx context.Context, paths []string, store *storage.St
 		}
 	}
 	return cr
-}
-
-// warnPlainKeyModels 对 JSON 中明文 api_key 的模型数量打印入库风险提示。
-// api_key 仅应出现在工作目录副本，勿提交 git。
-func warnPlainKeyModels(vm *core.VerifierModels) {
-	n := 0
-	for _, m := range vm.Models {
-		if m.APIKey != "" {
-			n++
-		}
-	}
-	if n > 0 {
-		fmt.Fprintf(os.Stderr, "litkit: 提示: %d 个模型的 api_key 明文存于 verifier_models.json，请确认该文件不会被提交到 git\n", n)
-	}
 }
 
 // relativePath 将路径规范化为相对工作目录的路径。

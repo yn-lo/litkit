@@ -3,11 +3,11 @@
 
 -- papers 论文总表（FR-LIB-01/03）。
 -- 每篇论文一条记录；dedup_key 唯一（DOI > title+authors > paper_id 三级，FR-SEARCH-02 语义入库）。
--- cite_key 为 3 字母引用标识（FR-LIB-06），AI 引用的唯一入口。
+-- cite_key 为 3-5 字母引用标识（FR-LIB-06），大小写不敏感，AI 引用的唯一入口。
 CREATE TABLE IF NOT EXISTS papers (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     dedup_key  TEXT UNIQUE NOT NULL,
-    cite_key   TEXT UNIQUE NOT NULL,
+    cite_key   TEXT NOT NULL COLLATE NOCASE UNIQUE,
     doi        TEXT NOT NULL DEFAULT '',
     paper_id   TEXT NOT NULL DEFAULT '',
     title      TEXT NOT NULL,

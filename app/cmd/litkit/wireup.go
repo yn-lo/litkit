@@ -41,6 +41,7 @@ type deps struct {
 
 	storeOnce sync.Once
 	store     *storage.Store
+	storeErr  error
 }
 
 // Store 返回本地文献库；仅首次调用时打开（未设置工作目录或打开失败返回 nil）。
@@ -54,8 +55,7 @@ func (d *deps) Store() *storage.Store {
 		}
 		s, err := storage.Open(storage.DBPath(d.cfg.WorkDir))
 		if err != nil {
-			// 库初始化失败不阻断只读能力：检索仍可退化为不入库
-			fmt.Fprintf(os.Stderr, "litkit: storage init failed, 文献库不可用: %v\n", err)
+			d.storeErr = fmt.Errorf("文献库初始化失败: %w", err)
 			return
 		}
 		d.store = s
@@ -63,18 +63,34 @@ func (d *deps) Store() *storage.Store {
 	return d.store
 }
 
-// Searcher 构造检索器（会按需打开文献库）。
-func (d *deps) Searcher() *core.Searcher {
-	return core.NewSearcher(d.registry, d.Store(), d.cfg.DefaultMaxResults, d.cfg.SearchTimeoutMS)
-}
-
-// Fulltext 构造全文获取器；文献库不可用时返回 nil。
-func (d *deps) Fulltext() *core.FulltextFetcher {
+// OpenStore 返回本地文献库；未配置工作目录或打开失败时返回明确错误。
+func (d *deps) OpenStore() (*storage.Store, error) {
 	st := d.Store()
 	if st == nil {
-		return nil
+		if d.storeErr != nil {
+			return nil, d.storeErr
+		}
+		return nil, noStoreError()
 	}
-	return core.NewFulltextFetcher(st, d.client, d.cfg.UnpaywallEmail, d.cfg.SciHubURL, d.cfg.DownloadDir())
+	return st, nil
+}
+
+// Searcher 构造正式检索器；文献库不可用时返回错误，不得静默退化为不入库。
+func (d *deps) Searcher() (*core.Searcher, error) {
+	st, err := d.OpenStore()
+	if err != nil {
+		return nil, err
+	}
+	return core.NewSearcher(d.registry, st, d.cfg.DefaultMaxResults, d.cfg.SearchTimeoutMS), nil
+}
+
+// Fulltext 构造全文获取器；文献库不可用时返回错误。
+func (d *deps) Fulltext() (*core.FulltextFetcher, error) {
+	st, err := d.OpenStore()
+	if err != nil {
+		return nil, err
+	}
+	return core.NewFulltextFetcher(st, d.client, d.cfg.UnpaywallEmail, d.cfg.SciHubURL, d.cfg.DownloadDir()), nil
 }
 
 // Close 释放依赖持有的资源（文献库连接）。
@@ -84,24 +100,12 @@ func (d *deps) Close() {
 	}
 }
 
-// loadDeps 加载配置并组装依赖。
-// 配置加载失败时退化为默认值并打印告警，不阻断 CLI（优雅降级）。
+// loadDeps 加载配置并组装依赖；配置错误直接返回，避免丢失密钥、代理和工作目录后静默运行。
 // 文献库延迟到命令实际需要时再打开。
-func loadDeps() *deps {
+func loadDeps() (*deps, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		// 配置加载失败不阻断：用默认值继续，让 CLI 仍可用；
-		// WorkDir 仍从环境变量读取，避免丢失用户已声明的工作目录
-		cfg = &config.Config{
-			Lang:              config.DefaultLang,
-			HTTPTimeoutMS:     config.DefaultHTTPTimeoutMS,
-			HTTPRetries:       config.DefaultHTTPRetries,
-			DefaultMaxResults: config.DefaultMaxResults,
-			RecentYears:       config.DefaultRecentYears,
-			SearchMode:        config.DefaultSearchMode,
-			WorkDir:           os.Getenv("LITKIT_WORK_DIR"),
-		}
-		fmt.Fprintf(os.Stderr, "litkit: 配置加载失败，使用默认值: %v\n", err)
+		return nil, fmt.Errorf("配置加载失败: %w", err)
 	}
 	// 显式代理（LITKIT_PROXY_URL）：入口层一次性解析校验，非法时告警并降级直连
 	proxy, perr := httpclient.ParseProxyURL(cfg.ProxyURL)
@@ -119,7 +123,7 @@ func loadDeps() *deps {
 		registry: sources.NewDefaultRegistry(cfg, proxy),
 		client:   client,
 		fetcher:  core.NewMetadataFetcher(client),
-	}
+	}, nil
 }
 
 // requireWorkDir 校验工作目录已设置；未设置时返回 errNoWorkDir（FR-LIB-03）。

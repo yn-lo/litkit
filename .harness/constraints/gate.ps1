@@ -30,7 +30,7 @@ go vet ./...
 if ($LASTEXITCODE -ne 0) { Write-Host "FAIL: go vet" -ForegroundColor Red; Pop-Location; exit 1 }
 
 Write-Host "[5/7] go test + coverage" -ForegroundColor Cyan
-go test ./... '-coverprofile=coverage.out'
+go test -count=1 -shuffle=on ./... '-coverprofile=coverage.out'
 if ($LASTEXITCODE -ne 0) { Write-Host "FAIL: go test" -ForegroundColor Red; Pop-Location; exit 1 }
 $covOut = go tool cover '-func=coverage.out'
 $covLine = ($covOut | Select-String "^total:").ToString()

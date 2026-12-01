@@ -26,6 +26,8 @@ import (
 const (
 	DefaultScoreTemperature = 0.1
 	DefaultScoreMaxTokens   = 150
+	maxLLMResponseBytes     = 1 << 20
+	maxErrorContentRunes    = 256
 )
 
 // reservedBodyKeys extra_body 禁止覆盖的协议字段（防配置破坏请求结构）。
@@ -45,14 +47,13 @@ type Scorer interface {
 }
 
 // ModelConfig 对应 verifier_models.json 中 models[] 项的运行时形态。
-// 凭据可直接明文写入本文件（仅限工作目录副本，勿提交 git）；
-// 未填写时按 env 命名约定回落（见 config.LLMCredentials）。
+// APIKey 仅由运行时凭据注入，配置文件禁止明文密钥；base_url 可配置。
 type ModelConfig struct {
 	ID          string         `json:"id"`
 	Provider    string         `json:"provider"`
 	Enabled     bool           `json:"enabled"`
 	Weight      float64        `json:"weight"`
-	APIKey      string         `json:"api_key,omitempty"`     // 明文 key（优先）；空则回落 env
+	APIKey      string         `json:"-"`                     // 运行时注入；禁止从 JSON 读取
 	BaseURL     string         `json:"base_url,omitempty"`    // 明文 endpoint（优先）；空则回落 env
 	Temperature *float64       `json:"temperature,omitempty"` // 采样温度（nil=0.1）
 	MaxTokens   *int           `json:"max_tokens,omitempty"`  // 输出 token 上限（nil=150）
@@ -92,6 +93,9 @@ func LoadVerifierModels(path string) (*VerifierModels, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&vm); err != nil {
+		if strings.Contains(err.Error(), `unknown field "api_key"`) {
+			return nil, fmt.Errorf("verifier_models: 禁止明文 api_key，请改用 LITKIT_LLM_API_KEY 等环境变量: %w", err)
+		}
 		return nil, fmt.Errorf("verifier_models: %w", err)
 	}
 	if vm.Scoring.MinModels == 0 {
@@ -296,11 +300,15 @@ func (s *LLMScorer) Score(ctx context.Context, sentence, abstract string) (float
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := httpclient.ReadAllLimit(resp, maxMetaBytes)
-		return 0, "", fmt.Errorf("scorer: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return 0, "", fmt.Errorf("scorer: HTTP %d: %s", resp.StatusCode, abbreviateErrorContent(string(respBody)))
 	}
 
+	data, err := httpclient.ReadAllLimit(resp, maxLLMResponseBytes)
+	if err != nil {
+		return 0, "", fmt.Errorf("scorer: 读取响应: %w", err)
+	}
 	var llmResp LLMResponse
-	if err := json.NewDecoder(resp.Body).Decode(&llmResp); err != nil {
+	if err := json.Unmarshal(data, &llmResp); err != nil {
 		return 0, "", fmt.Errorf("scorer: 解析响应: %w", err)
 	}
 	if len(llmResp.Choices) == 0 {
@@ -314,7 +322,7 @@ func (s *LLMScorer) Score(ctx context.Context, sentence, abstract string) (float
 		Rationale string   `json:"rationale"`
 	}
 	if err := json.Unmarshal([]byte(extractJSONObject(content)), &scoreResult); err != nil {
-		return 0, "", fmt.Errorf("scorer: 解析评分 JSON: %w (content=%q)", err, content)
+		return 0, "", fmt.Errorf("scorer: 解析评分 JSON: %w (content=%q)", err, abbreviateErrorContent(content))
 	}
 
 	if scoreResult.Score == nil {
@@ -324,6 +332,16 @@ func (s *LLMScorer) Score(ctx context.Context, sentence, abstract string) (float
 		return 0, "", fmt.Errorf("scorer: 分数越界 %f", *scoreResult.Score)
 	}
 	return *scoreResult.Score, scoreResult.Rationale, nil
+}
+
+// abbreviateErrorContent 限制错误中回显的模型内容，避免无效响应刷爆 CLI/JSON 输出。
+func abbreviateErrorContent(content string) string {
+	content = strings.TrimSpace(content)
+	runes := []rune(content)
+	if len(runes) > maxErrorContentRunes {
+		return string(runes[:maxErrorContentRunes]) + "…"
+	}
+	return content
 }
 
 // extractJSONObject 截取回复中的首个 JSON 对象，容忍 markdown 代码块围栏（```json）与前后说明文字。

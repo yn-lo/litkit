@@ -2,9 +2,11 @@ package lint
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"litkit/internal/model"
 	"litkit/internal/storage"
@@ -70,7 +72,13 @@ func TestCheckRetractions_ReportsRetracted(t *testing.T) {
 		"10.1/retracted": {Retracted: true, RetractionDOI: "10.1/decl", Source: "retraction-watch"},
 	}}
 	src := mustParse(t, "本文引用[@"+key+"]。\n")
-	v := checkRetractions([]*Source{src}, s, resolver)
+	v, summary, err := checkRetractions(t.Context(), []*Source{src}, s, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Checked != 1 || summary.Unknown != 0 {
+		t.Fatalf("撤稿检查统计不符: %+v", summary)
+	}
 	if len(v) != 1 {
 		t.Fatalf("已撤稿应报 1 条 R5.7，got %d: %+v", len(v), v)
 	}
@@ -90,7 +98,13 @@ func TestCheckRetractions_DedupAcrossFiles(t *testing.T) {
 	// 两个文件都引用同一篇被撤稿文献
 	file1 := mustParse(t, "第一章引用[@"+key+"]。\n")
 	file2 := mustParse(t, "第二章再次引用[@"+key+"]。\n")
-	v := checkRetractions([]*Source{file1, file2}, s, resolver)
+	v, summary, err := checkRetractions(t.Context(), []*Source{file1, file2}, s, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Checked != 1 {
+		t.Fatalf("同一 DOI 应只查询一次: %+v", summary)
+	}
 	if len(v) != 1 {
 		t.Fatalf("同一撤稿文献跨文件应只报 1 条，got %d: %+v", len(v), v)
 	}
@@ -106,32 +120,118 @@ func TestCheckRetractions_SkipsUnretractedAndNoDOI(t *testing.T) {
 	noDOIKey, _, _ := s.UpsertPaper(model.Paper{Title: "NoDOI", Year: 2020})
 	resolver := fakeResolver{byDOI: map[string]RetractionStatus{}}
 	src := mustParse(t, "引用[@"+okKey+"]与[@"+noDOIKey+"]。\n")
-	if got := checkRetractions([]*Source{src}, s, resolver); len(got) != 0 {
+	got, summary, err := checkRetractions(t.Context(), []*Source{src}, s, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
 		t.Errorf("未撤稿/无 DOI 不应报 R5.7，got %v", got)
+	}
+	if summary.Checked != 1 || summary.Skipped != 1 {
+		t.Errorf("成功查询与无 DOI 跳过统计应分别为 1: %+v", summary)
 	}
 }
 
 func TestCheckRetractions_NilStoreNoResolve(t *testing.T) {
 	src := mustParse(t, "引用[@k]。\n")
-	if got := checkRetractions([]*Source{src}, nil, fakeResolver{}); len(got) != 0 {
-		t.Errorf("store 为 nil 应跳过，got %v", got)
+	if got, _, err := checkRetractions(t.Context(), []*Source{src}, nil, fakeResolver{}); err != nil || len(got) != 0 {
+		t.Errorf("store 为 nil 应跳过，got %v, err=%v", got, err)
 	}
-	if got := checkRetractions([]*Source{src}, newTestStore(t), nil); len(got) != 0 {
-		t.Errorf("resolver 为 nil 应跳过，got %v", got)
+	if got, _, err := checkRetractions(t.Context(), []*Source{src}, newTestStore(t), nil); err != nil || len(got) != 0 {
+		t.Errorf("resolver 为 nil 应跳过，got %v, err=%v", got, err)
 	}
 }
 
-func TestCheckRetractions_NetworkErrorSkips(t *testing.T) {
+func TestCheckRetractions_NetworkErrorIsUnknown(t *testing.T) {
 	s := newTestStore(t)
 	key, _, _ := s.UpsertPaper(model.Paper{Title: "X", DOI: "10.1/x"})
 	src := mustParse(t, "引用[@"+key+"]。\n")
-	// 网络失败应静默跳过，不阻断
-	if got := checkRetractions([]*Source{src}, s, fakeResolver{err: context.DeadlineExceeded}); len(got) != 0 {
-		t.Errorf("网络失败应静默跳过，got %v", got)
+	got, summary, err := checkRetractions(t.Context(), []*Source{src}, s, fakeResolver{err: errors.New("network unavailable")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("查询失败不应判定为已撤稿，got %v", got)
+	}
+	if summary.Checked != 0 || summary.Unknown != 1 || len(summary.UnknownCiteKeys) != 1 || summary.UnknownCiteKeys[0] != key {
+		t.Errorf("网络失败必须记录为 unknown: %+v", summary)
+	}
+}
+
+type blockingResolver struct{ started chan struct{} }
+
+func (r blockingResolver) Resolve(ctx context.Context, _ string) (RetractionStatus, error) {
+	close(r.started)
+	<-ctx.Done()
+	return RetractionStatus{}, ctx.Err()
+}
+
+func TestCheckRetractions_ContextCancellationStopsNetwork(t *testing.T) {
+	s := newTestStore(t)
+	key, _, _ := s.UpsertPaper(model.Paper{Title: "X", DOI: "10.1/x"})
+	src := mustParse(t, "引用[@"+key+"]。\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	resolver := blockingResolver{started: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := checkRetractions(ctx, []*Source{src}, s, resolver)
+		done <- err
+	}()
+	<-resolver.started
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("应传播 context 取消，got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("撤稿查询未响应 context 取消")
+	}
+}
+
+func TestRunFilesWithStore_UnknownRetractionDoesNotPass(t *testing.T) {
+	s := newTestStore(t)
+	key, _, _ := s.UpsertPaper(model.Paper{Title: "X", DOI: "10.1/x"})
+	path := filepath.Join(t.TempDir(), "doc.md")
+	if err := os.WriteFile(path, []byte("正文引用[@"+key+"]。\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := RunFilesWithStoreContext(t.Context(), []string{path}, DefaultSpec(),
+		Options{Lang: "zh", Mode: ModeDraft, Only: []string{ruleRetracted}}, s, fakeResolver{err: errors.New("offline")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Passed || rep.ExitHint != exitManualReview {
+		t.Fatalf("撤稿状态未知不得表现为通过: %+v", rep)
+	}
+	if rep.Retractions == nil || rep.Retractions.Unknown != 1 {
+		t.Fatalf("报告应包含 unknown 状态: %+v", rep.Retractions)
 	}
 }
 
 // ---- R5.8 引用时效 + R5.9 自引比例 ----
+
+func TestRunFilesWithStore_InlineCodeSkipsCitationIO(t *testing.T) {
+	s := newTestStore(t)
+	key, _, _ := s.UpsertPaper(model.Paper{Title: "X", DOI: "10.1/x"})
+	path := filepath.Join(t.TempDir(), "doc.md")
+	cite := "[" + "@" + key + "]"
+	content := "示例 `" + cite + "` 与 `[@missing]`。\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	resolver := fakeResolver{calls: &calls}
+	opts := Options{Lang: "zh", Mode: ModeDraft, Only: []string{ruleCiteExists, ruleRetracted}}
+	rep, err := RunFilesWithStoreContext(t.Context(), []string{path}, DefaultSpec(), opts, s, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 || len(rep.Files[0].Violations) != 0 || !rep.Passed {
+		t.Fatalf("inline code 中的引用不应查库或联网: calls=%d report=%+v", calls, rep)
+	}
+}
 
 // makeStoreWith 建库并入库若干论文，返回 citeKey→paper 的关系与全部 key。
 func makeStoreWith(t *testing.T, papers []model.Paper) (*storage.Store, []string) {

@@ -129,6 +129,41 @@ func TestLLMScorer_Score_HTTPError(t *testing.T) {
 	}
 }
 
+func TestLLMScorer_RejectsOversizedSuccessResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		content := `{"score":0.5,"rationale":"` + strings.Repeat("x", maxLLMResponseBytes+1) + `"}`
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": content}}},
+		})
+	}))
+	defer srv.Close()
+
+	s := NewLLMScorer(ModelConfig{ID: "m", APIKey: "sk-test"}, srv.URL, "v1", 0, nil)
+	if _, _, err := s.Score(context.Background(), "s", "a"); err == nil || !strings.Contains(err.Error(), "上限") {
+		t.Fatalf("超大成功响应应被拒绝，got %v", err)
+	}
+}
+
+func TestLLMScorer_TruncatesInvalidContentInError(t *testing.T) {
+	tail := "TAIL-MARKER-SHOULD-NOT-APPEAR"
+	content := strings.Repeat("x", 4096) + tail
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": content}}},
+		})
+	}))
+	defer srv.Close()
+
+	s := NewLLMScorer(ModelConfig{ID: "m", APIKey: "sk-test"}, srv.URL, "v1", 0, nil)
+	_, _, err := s.Score(context.Background(), "s", "a")
+	if err == nil {
+		t.Fatal("非法评分内容应报错")
+	}
+	if strings.Contains(err.Error(), tail) || len([]rune(err.Error())) > 600 {
+		t.Fatalf("错误信息不应携带完整模型内容：%q", err.Error())
+	}
+}
+
 func TestLLMScorer_RequestParams(t *testing.T) {
 	var gotBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -228,6 +263,20 @@ func TestLoadVerifierModels_StrictUnknownField(t *testing.T) {
 	}
 }
 
+func TestLoadVerifierModels_RejectsPlaintextAPIKey(t *testing.T) {
+	_, err := loadTempConfig(t, `{
+		"prompt_version":"v1",
+		"models":[{"id":"m","enabled":true,"api_key":"sk-secret"}],
+		"scoring":{"min_models":2,"agreement_ratio":0.67,"low_score_threshold":0.3,"medium_score_threshold":0.6}
+	}`)
+	if err == nil || !strings.Contains(err.Error(), "api_key") {
+		t.Fatalf("应拒绝 JSON 明文 api_key 并提示改用环境变量，got %v", err)
+	}
+	if strings.Contains(err.Error(), "sk-secret") {
+		t.Fatalf("错误信息不得回显密钥: %v", err)
+	}
+}
+
 func TestLoadVerifierModels_TemplateValid(t *testing.T) {
 	// 与 templates/verifier_models.json 同构的最小合法配置
 	vm, err := loadTempConfig(t, `{
@@ -236,7 +285,7 @@ func TestLoadVerifierModels_TemplateValid(t *testing.T) {
 		"consensus_threshold": 0.7,
 		"models": [
 			{"id": "gpt-4o", "provider": "openai", "enabled": true, "weight": 1.0,
-			 "api_key": "sk-json", "base_url": "https://api.example.com/v1",
+			 "base_url": "https://api.example.com/v1",
 			 "temperature": 0.1, "max_tokens": 150},
 			{"id": "qwen-plus", "provider": "alibaba", "enabled": true, "weight": 1.0,
 			 "extra_body": {"enable_thinking": false}}
@@ -248,9 +297,6 @@ func TestLoadVerifierModels_TemplateValid(t *testing.T) {
 	}
 	if len(vm.Models) != 2 {
 		t.Fatalf("应解析 2 个模型，got %d", len(vm.Models))
-	}
-	if vm.Models[0].APIKey != "sk-json" {
-		t.Fatalf("api_key 应从 JSON 解析，got %q", vm.Models[0].APIKey)
 	}
 	if vm.Models[0].BaseURL != "https://api.example.com/v1" {
 		t.Fatalf("base_url 应从 JSON 解析，got %q", vm.Models[0].BaseURL)

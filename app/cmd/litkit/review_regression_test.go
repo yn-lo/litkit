@@ -55,7 +55,7 @@ func round2ScoringFixture(t *testing.T) (*config.Config, *storage.Store, string,
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": `{"score":0.6,"rationale":"fixture"}`}}}})
 	}))
 	t.Cleanup(srv.Close)
-	vm := core.VerifierModels{PromptVersion: "v1", ConsensusThreshold: 0.9, Models: []core.ModelConfig{{ID: "round2", Enabled: true, APIKey: "test-placeholder", BaseURL: srv.URL}}, Scoring: core.ScoringConfig{MinModels: 1, AgreementRatio: 0.67, LowScoreThreshold: 0.8, MediumScoreThreshold: 0.9}}
+	vm := core.VerifierModels{PromptVersion: "v1", ConsensusThreshold: 0.9, Models: []core.ModelConfig{{ID: "round2", Enabled: true}}, Scoring: core.ScoringConfig{MinModels: 1, AgreementRatio: 0.67, LowScoreThreshold: 0.8, MediumScoreThreshold: 0.9}}
 	b, err := json.Marshal(vm)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func round2ScoringFixture(t *testing.T) (*config.Config, *storage.Store, string,
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "doc.md")
-	return &config.Config{WorkDir: dir, LLMTimeoutMS: 1000}, st, path, key
+	return &config.Config{WorkDir: dir, LLMTimeoutMS: 1000, LLMAPIKey: "test-placeholder", LLMBaseURL: srv.URL}, st, path, key
 }
 
 // TestUnverifiedNumbers Layer 0 数字集合规则：只列出摘要中找不到的数字。
@@ -98,6 +98,14 @@ func TestVerifyInvalidSpecDoesNotUseDefaults(t *testing.T) {
 	}
 	if _, err := loadVerifySpec(dir, "review", "zh"); err == nil {
 		t.Fatal("invalid spec was silently replaced by defaults")
+	}
+}
+
+func TestRunCitationRelevance_MissingConfigIsDisabled(t *testing.T) {
+	cfg := &config.Config{WorkDir: t.TempDir()}
+	got := runCitationRelevance(context.Background(), nil, nil, cfg, lint.DefaultSpec())
+	if got == nil || got.Enabled || len(got.Results) != 0 {
+		t.Fatalf("缺少评分配置时应安全禁用：%+v", got)
 	}
 }
 

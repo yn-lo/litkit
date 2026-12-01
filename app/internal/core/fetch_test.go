@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"litkit/internal/model"
@@ -99,9 +101,11 @@ func newFetchTestEnv(t *testing.T, store *storage.Store) *fetchTestEnv {
 	env.srv = httptest.NewServer(mux)
 	t.Cleanup(env.srv.Close)
 	env.paperBytes = buildMinimalPDF("Hello PDF")
+	client := httpclient.New(httpclient.Options{TimeoutMS: 5000})
 	env.fetcher = &FulltextFetcher{
 		store:          store,
-		client:         httpclient.New(httpclient.Options{TimeoutMS: 5000}),
+		client:         client,
+		pdfClient:      client.WithSSRFProtection("127.0.0.1"),
 		unpaywallBase:  env.srv.URL + "/unpaywall",
 		unpaywallEmail: "test@example.com",
 		sciHubBase:     env.srv.URL + "/scihub",
@@ -136,6 +140,32 @@ func insertPaper(t *testing.T, s *storage.Store, doi string) string {
 		t.Fatalf("UpsertPaper: %v", err)
 	}
 	return citeKey
+}
+
+func TestFetch_LookupAcceptsThreeToFiveLetterCiteKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "litkit.db")
+	s, err := storage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	for _, key := range []string{"Abc", "aBcD", "AbCdE"} {
+		oldKey := insertPaper(t, s, "10.1/"+key)
+		if _, err := db.Exec(`UPDATE papers SET cite_key = ? WHERE cite_key = ?`, key, oldKey); err != nil {
+			t.Fatal(err)
+		}
+		f := &FulltextFetcher{store: s}
+		p, err := f.lookup(strings.ToLower(key))
+		if err != nil || p == nil || p.CiteKey != key {
+			t.Errorf("lookup(%q) = %+v, %v; want citeKey %q", key, p, err, key)
+		}
+	}
 }
 
 // ---- 抽取（FR-FETCH-05）----
@@ -345,10 +375,62 @@ func TestDownloadPDF_SizeLimit(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	f := &FulltextFetcher{store: s, client: httpclient.New(httpclient.Options{TimeoutMS: 5000}), downloadDir: t.TempDir()}
+	client := httpclient.New(httpclient.Options{TimeoutMS: 5000})
+	f := &FulltextFetcher{
+		store:       s,
+		client:      client,
+		pdfClient:   client.WithSSRFProtection("127.0.0.1"),
+		downloadDir: t.TempDir(),
+	}
 	_, err := f.downloadPDF(t.Context(), srv.URL+"/big.pdf", "abc")
 	if err == nil {
 		t.Fatal("超限 PDF 应报错")
+	}
+}
+
+func TestDownloadPDF_RejectsUnsafeTargets(t *testing.T) {
+	client := httpclient.New(httpclient.Options{TimeoutMS: 1000})
+	f := &FulltextFetcher{client: client, pdfClient: client.WithSSRFProtection(), downloadDir: t.TempDir()}
+	for _, raw := range []string{
+		"http://127.0.0.1/admin",
+		"http://10.0.0.1/admin",
+		"http://169.254.169.254/latest/meta-data",
+		"http://[::1]/admin",
+		"file:///C:/Windows/win.ini",
+		"ftp://example.com/paper.pdf",
+		"http://user:pass@example.com/paper.pdf",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := f.downloadPDF(t.Context(), raw, "abc"); err == nil {
+				t.Fatalf("不安全目标应被拒绝: %s", raw)
+			}
+		})
+	}
+}
+
+func TestDownloadPDF_RejectsRedirectToUnsafeTarget(t *testing.T) {
+	var hit atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hit.Store(true)
+		_, _ = w.Write(buildMinimalPDF("unexpected"))
+	}))
+	defer target.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://localhost/paper.pdf", http.StatusFound)
+	}))
+	defer redirect.Close()
+
+	client := httpclient.New(httpclient.Options{TimeoutMS: 1000})
+	f := &FulltextFetcher{
+		client:      client,
+		pdfClient:   client.WithSSRFProtection("127.0.0.1"),
+		downloadDir: t.TempDir(),
+	}
+	if _, err := f.downloadPDF(t.Context(), redirect.URL, "abc"); err == nil {
+		t.Fatal("重定向到未授权回环地址应被拒绝")
+	}
+	if hit.Load() {
+		t.Fatal("不安全重定向目标不应收到请求")
 	}
 }
 

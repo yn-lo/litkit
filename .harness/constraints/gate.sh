@@ -28,7 +28,7 @@ echo "[4/7] go vet"
 go vet ./...
 
 echo "[5/7] go test + coverage"
-go test ./... -coverprofile=coverage.out
+go test -count=1 -shuffle=on ./... -coverprofile=coverage.out
 pct=$(go tool cover -func=coverage.out | awk '/^total:/{gsub(/%/,"",$NF); print $NF}')
 if [ -z "$pct" ]; then echo "FAIL: coverage parse"; exit 1; fi
 awk "BEGIN{exit ($pct < 60)}" || { echo "FAIL: coverage $pct% < 60%"; exit 1; }

@@ -46,9 +46,9 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 			if err := requireWorkDir(cfg); err != nil {
 				return err
 			}
-			st := d.Store()
-			if st == nil {
-				return noStoreError()
+			st, err := d.OpenStore()
+			if err != nil {
+				return err
 			}
 			f := d.fetcher
 			lang, _ := cmd.Flags().GetString("lang")

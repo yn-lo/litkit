@@ -7,11 +7,11 @@ import (
 	"math/rand/v2"
 )
 
-// cite_key 生成参数（FR-LIB-06：3 字母 a-zA-Z，空间耗尽升 4/5）。
+// cite_key 生成参数（FR-LIB-06：3-5 位 a-zA-Z，身份按大小写不敏感，空间耗尽升 4/5）。
 const (
 	citeKeyMinLen   = 3
 	citeKeyMaxLen   = 5
-	citeKeyAttempts = 50000 // 每长度尝试次数，52^3=14 万空间下 5 万次碰撞概率极低
+	citeKeyAttempts = 50000 // 每长度尝试次数；3 位按 26^3 计，耗尽后升 4/5 位
 )
 
 const citeKeyAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -24,7 +24,7 @@ func newCiteKey(tx *sql.Tx) (string, error) {
 		for range citeKeyAttempts {
 			k := randomKey(length)
 			var n int
-			if err := tx.QueryRow("SELECT COUNT(*) FROM papers WHERE cite_key = ?", k).Scan(&n); err != nil {
+			if err := tx.QueryRow("SELECT COUNT(*) FROM papers WHERE cite_key = ? COLLATE NOCASE", k).Scan(&n); err != nil {
 				return "", fmt.Errorf("storage cite key check: %w", err)
 			}
 			if n == 0 {
@@ -32,7 +32,7 @@ func newCiteKey(tx *sql.Tx) (string, error) {
 			}
 		}
 	}
-	return "", errors.New("storage: cite_key 空间耗尽（52^5 全被占用）")
+	return "", errors.New("storage: cite_key 空间耗尽（26^5 全被占用）")
 }
 
 // randomKey 生成 n 位 a-zA-Z 随机串（非加密用途，gosec G404 已在配置豁免）。

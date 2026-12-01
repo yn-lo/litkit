@@ -775,27 +775,18 @@ func TestForget_Missing(t *testing.T) {
 	}
 }
 
-// TestForget_OnlyDeletesMatchedRow：大小写不敏感回退只能删除定位到的一行，
-// 不得把仅大小写不同的另一篇一并删除。
+// TestForget_OnlyDeletesMatchedRow：大小写不敏感查询只能删除唯一命中的一行。
 func TestForget_OnlyDeletesMatchedRow(t *testing.T) {
 	s := newTestStore(t)
-	k1, _, err := s.UpsertPaper(paper("Upper Case Paper", "10.1/up"))
+	key, _, err := s.UpsertPaper(paper("Case Paper", "10.1/case"))
 	if err != nil {
 		t.Fatalf("UpsertPaper: %v", err)
 	}
-	k2, _, err := s.UpsertPaper(paper("Lower Case Paper", "10.1/low"))
-	if err != nil {
-		t.Fatalf("UpsertPaper: %v", err)
-	}
-	// 人为制造仅大小写不同的两个 cite_key
-	if _, err := s.db.Exec(`UPDATE papers SET cite_key = 'abc' WHERE cite_key = ?`, k1); err != nil {
-		t.Fatalf("update k1: %v", err)
-	}
-	if _, err := s.db.Exec(`UPDATE papers SET cite_key = 'ABC' WHERE cite_key = ?`, k2); err != nil {
-		t.Fatalf("update k2: %v", err)
+	if _, err := s.db.Exec(`UPDATE papers SET cite_key = 'abc' WHERE cite_key = ?`, key); err != nil {
+		t.Fatalf("update key: %v", err)
 	}
 
-	removed, err := s.Forget("abc")
+	removed, err := s.Forget("ABC")
 	if err != nil || !removed {
 		t.Fatalf("Forget: removed=%v err=%v", removed, err)
 	}
@@ -803,8 +794,8 @@ func TestForget_OnlyDeletesMatchedRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stats: %v", err)
 	}
-	if n.Total != 1 {
-		t.Fatalf("应只删除 1 篇，剩余 %d 篇", n.Total)
+	if n.Total != 0 {
+		t.Fatalf("应删除唯一命中论文，剩余 %d 篇", n.Total)
 	}
 }
 

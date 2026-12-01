@@ -145,7 +145,10 @@ func runMigration(tx *sql.Tx, stmts []string) error {
 			return fmt.Errorf("storage migrate: exec schema #%d: %w", i+1, err)
 		}
 	}
-	return ensureColumns(tx)
+	if err := ensureColumns(tx); err != nil {
+		return err
+	}
+	return ensureCiteKeyUnique(tx)
 }
 
 // ensureColumns 为旧库补充新增列（ALTER TABLE ADD COLUMN 幂等：先查 PRAGMA table_info）。
@@ -188,6 +191,26 @@ func ensureColumns(tx *sql.Tx) error {
 				return fmt.Errorf("storage ensure columns %s: %w", a.name, err)
 			}
 		}
+	}
+	return nil
+}
+
+// ensureCiteKeyUnique 为旧库补齐大小写不敏感唯一约束；已有冲突时拒绝迁移，
+// 避免 NOCASE 查询恢复后随机命中不同论文。
+func ensureCiteKeyUnique(tx *sql.Tx) error {
+	var key string
+	var count int
+	err := tx.QueryRow(`SELECT cite_key, COUNT(*) FROM papers
+		GROUP BY cite_key COLLATE NOCASE HAVING COUNT(*) > 1 LIMIT 1`).Scan(&key, &count)
+	if err == nil {
+		return fmt.Errorf("storage migrate: cite_key 大小写冲突 %q（%d 条），请先人工合并重复文献", key, count)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("storage migrate: check cite_key uniqueness: %w", err)
+	}
+	if _, err := tx.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_papers_cite_key_nocase
+		ON papers(cite_key COLLATE NOCASE)`); err != nil {
+		return fmt.Errorf("storage migrate: create cite_key unique index: %w", err)
 	}
 	return nil
 }
@@ -272,30 +295,38 @@ func findPaper(tx *sql.Tx, p model.Paper) (id int64, citeKey string, err error) 
 
 // UpsertPaper 插入或更新一篇论文（FR-LIB-01/02/06）。
 //
-// 返回 (citeKey, inserted, error)：首次入库生成 3 字母 cite_key 且 inserted=true；
+// 返回 (citeKey, inserted, error)：首次入库生成 3-5 字母 cite_key 且 inserted=true；
 // 同 dedup_key 再次入库更新字段且 inserted=false、cite_key 保持不变。
 func (s *Store) UpsertPaper(p model.Paper) (string, bool, error) {
-	key := dedupKey(p)
-	// DOI 统一小写入库，保证 GetByDOI 大小写不敏感命中（与 dedupKey 归一化一致）
-	p.DOI = strings.ToLower(strings.TrimSpace(p.DOI))
-	now := time.Now().Format(time.RFC3339)
-
-	// 在首次 SELECT 前获取写锁，避免并发进程同时认定条目/引用键不存在。
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", false, fmt.Errorf("storage upsert begin: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }() // 已提交时为 ErrTxDone；错误路径释放写锁。
+	defer func() { _ = tx.Rollback() }()
+	key, inserted, err := upsertPaper(tx, p)
+	if err != nil {
+		return "", false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", false, fmt.Errorf("storage upsert commit: %w", err)
+	}
+	return key, inserted, nil
+}
+
+// upsertPaper 在调用方事务内插入或更新一篇论文。
+func upsertPaper(tx *sql.Tx, p model.Paper) (string, bool, error) {
+	// DOI 统一小写入库，保证 GetByDOI 大小写不敏感命中（与 dedupKey 归一化一致）。
+	p.DOI = strings.ToLower(strings.TrimSpace(p.DOI))
+	key := dedupKey(p)
+	now := time.Now().Format(time.RFC3339)
 	id, citeKey, err := findPaper(tx, p)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", false, fmt.Errorf("storage upsert select: %w", err)
 	}
-
 	authorsJSON, jerr := json.Marshal(p.Authors)
 	if jerr != nil {
 		return "", false, fmt.Errorf("storage upsert: marshal authors: %w", jerr)
 	}
-
 	if errors.Is(err, sql.ErrNoRows) {
 		citeKey, err = newCiteKey(tx)
 		if err != nil {
@@ -311,9 +342,6 @@ func (s *Store) UpsertPaper(p model.Paper) (string, bool, error) {
 			p.Citations, now, p.Publisher, p.City, p.Institution, p.AccessDate, p.Language)
 		if err != nil {
 			return "", false, fmt.Errorf("storage upsert insert: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return "", false, fmt.Errorf("storage upsert commit: %w", err)
 		}
 		return citeKey, true, nil
 	}
@@ -363,23 +391,28 @@ func (s *Store) UpsertPaper(p model.Paper) (string, bool, error) {
 	if err != nil {
 		return "", false, fmt.Errorf("storage upsert update: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return "", false, fmt.Errorf("storage upsert commit: %w", err)
-	}
 	return citeKey, false, nil
 }
 
-// UpsertPapers 批量入库；返回首次新增的论文数。
+// UpsertPapers 在一个事务内批量入库；返回首次新增的论文数，任一篇失败则整批回滚。
 func (s *Store) UpsertPapers(papers []model.Paper) (int, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("storage upsert batch begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	newCount := 0
 	for _, p := range papers {
-		_, inserted, err := s.UpsertPaper(p)
+		_, inserted, err := upsertPaper(tx, p)
 		if err != nil {
-			return newCount, err
+			return 0, err
 		}
 		if inserted {
 			newCount++
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("storage upsert batch commit: %w", err)
 	}
 	return newCount, nil
 }

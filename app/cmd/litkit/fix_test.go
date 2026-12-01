@@ -84,6 +84,69 @@ func TestFixCmd_skipsRulesNotMatchingSpecLang(t *testing.T) {
 	}
 }
 
+func TestFixCmd_usesConfiguredLanguageWithoutSpec(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "en.md")
+	content := "# Title\n\nIncluded 10-16% of patients.\n"
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newFixCmd(&config.Config{WorkDir: dir, Lang: lint.LangEN})
+	cmd.SetArgs([]string{"--rule", "R3.3", p})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("fix 命令执行失败: %v", err)
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != content {
+		t.Fatalf("英文配置不得应用中文 R3.3: got %q", string(got))
+	}
+}
+
+func TestFixCmd_explicitLanguageAndType(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "en.md")
+	content := "# Title\n\nIncluded 10-16% of patients; P=0.3.\n"
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newFixCmd(&config.Config{WorkDir: dir, Lang: lint.LangZH})
+	cmd.SetArgs([]string{"--lang", "en", "--type", "empirical", "--rule", "R2.1,R3.3", p})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("fix 命令执行失败: %v", err)
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "10-16%") || !strings.Contains(string(got), "P=0.300") {
+		t.Fatalf("显式英文/实证规范筛选错误: got %q", string(got))
+	}
+}
+
+func TestFixCmd_rejectsUnknownRule(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "doc.md")
+	content := "# 方法设计\n\n正文,内容。\n"
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newFixTestCmd()
+	cmd.SetArgs([]string{"--rule", "R99.9", p})
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("未知规则应明确报错")
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != content {
+		t.Fatalf("参数错误不应修改文件: got %q", string(got))
+	}
+}
+
 // TestFixCmd_respectsSpecSkipRules fix 必须与 verify 一样应用 spec 的 skip_rules。
 func TestFixCmd_respectsSpecSkipRules(t *testing.T) {
 	dir := t.TempDir()

@@ -48,11 +48,10 @@ const (
 // ruleIDHeadingOrder R1.3 标题规范规则的 ID。
 const ruleIDHeadingOrder = "R1.3"
 
-// P 值格式阈值（R2.1）：P<0.001 固定写 "P<0.001"，其余统一保留 spec.p_decimals 位。
+// P 值格式（R2.1）：p_decimals 是最少小数位，不用于截断或四舍五入实际数值。
 const (
-	pThreshold001         = 0.001 // P<0.001 不给出具体数值
-	defaultPValueDecimals = 3     // p_decimals 缺省值（生效位数，1~4 可配）
-	maxPValueDecimals     = 4     // p_decimals 允许的最大位数
+	defaultPValueDecimals = 3 // p_decimals 缺省值（生效位数，1~4 可配）
+	maxPValueDecimals     = 4 // p_decimals 允许的最大位数
 
 	// R0.1 英文占比阈值
 	enWordRatioLimit = 0.40
@@ -1008,9 +1007,8 @@ func checkR14(src *Source, _ *ManuscriptSpec) []Violation {
 	return bodyRuleViolations(src, boldRe, "R1.4", "正文含加粗", "移除 ** 加粗标记")
 }
 
-// checkR21 P 值格式：大写/前导零/小数位规范。
-// 大于类比较（>/>=/≥）保留原语义：不折叠为 P<0.001，也不强制小数位
-// （P>0.05、P>0.0001 为合法边界表达，数值位数由作者自定）。
+// checkR21 P 值格式：大写、前导零与最少小数位。
+// 不改变比较运算符或实际数值；大于类比较（>/>=/≥）的小数位由作者自定。
 func checkR21(src *Source, spec *ManuscriptSpec) []Violation {
 	decimals := spec.PValueDecimals()
 	var vs []Violation
@@ -1038,22 +1036,12 @@ func checkR21(src *Source, spec *ManuscriptSpec) []Violation {
 			if strings.Contains(op, ">") || strings.Contains(op, "≥") {
 				continue // 大于类：保留原语义与小数位，不做折叠/补位
 			}
-			val, _ := strconv.ParseFloat(num, 64)
-			if val < pThreshold001 {
+			if got := len(num) - strings.Index(num, ".") - 1; got < decimals {
 				vs = append(vs, Violation{
 					RuleID:     ruleR21,
 					Line:       line,
-					Problem:    "P<0.001 不应给出具体数值",
-					Suggestion: "写为 P<0.001",
-				})
-				continue
-			}
-			if got := len(num) - strings.Index(num, ".") - 1; got != decimals {
-				vs = append(vs, Violation{
-					RuleID:     ruleR21,
-					Line:       line,
-					Problem:    fmt.Sprintf("P 应保留 %d 位小数，got %s", decimals, num),
-					Suggestion: fmt.Sprintf("写为 %d 位小数", decimals),
+					Problem:    fmt.Sprintf("P 至少保留 %d 位小数，got %s", decimals, num),
+					Suggestion: fmt.Sprintf("补足为 %d 位小数，不改变数值", decimals),
 				})
 			}
 		}
@@ -1778,7 +1766,6 @@ func checkR53(src *Source, spec *ManuscriptSpec) []Violation {
 		limit = maxCiteRun
 	}
 	seen := map[string]bool{} // citeKey 去重，总数按去重篇数计
-	total := 0
 	for i, ln := range src.Body {
 		for _, m := range citeRunRe.FindAllString(ln, -1) {
 			n := len(citeRe.FindAllString(m, -1))
@@ -1793,13 +1780,13 @@ func checkR53(src *Source, spec *ManuscriptSpec) []Violation {
 			}
 		}
 		for _, m := range citeRe.FindAllString(ln, -1) {
-			key := m[2 : len(m)-1] // 去掉 [@ 与 ]
-			if !seen[key] {
+			for _, key := range splitCiteKeys(m[2 : len(m)-1]) {
+				key = strings.ToLower(key) // citeKey 身份大小写不敏感
 				seen[key] = true
-				total++
 			}
 		}
 	}
+	total := len(seen)
 	lo, hi := spec.Citation.Count[0], spec.Citation.Count[1]
 	if total < lo || total > hi {
 		vs = append(vs, Violation{

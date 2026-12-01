@@ -225,6 +225,37 @@ func TestFormattedHeadingEnglishStyles(t *testing.T) {
 	}
 }
 
+func TestWriteManuscriptOutputs_FailureLeavesNoPartialFiles(t *testing.T) {
+	outDir := t.TempDir()
+	mdPath := filepath.Join(outDir, "draft_stamp.md")
+	if err := os.WriteFile(mdPath, []byte("old manuscript"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 预先让第二个目标成为目录：旧实现会先覆盖 md，再在 bib 处失败。
+	if err := os.Mkdir(filepath.Join(outDir, "draft_stamp.bib"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	res := &ManuscriptResult{Text: "body", Papers: []model.Paper{pOne}}
+	if _, err := WriteManuscriptOutputs(outDir, "draft", "stamp", res, "参考文献"); err == nil {
+		t.Fatal("目标路径不可写时应返回错误")
+	}
+	for _, name := range []string{"draft_stamp.ris"} {
+		if _, err := os.Stat(filepath.Join(outDir, name)); !os.IsNotExist(err) {
+			t.Errorf("失败后不应遗留 %s，err=%v", name, err)
+		}
+	}
+	if got, err := os.ReadFile(mdPath); err != nil || string(got) != "old manuscript" {
+		t.Fatalf("失败后应保留原 md，got %q, err=%v", got, err)
+	}
+	entries, err := os.ReadDir(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || !entries[0].IsDir() {
+		t.Fatalf("失败后不应遗留临时文件：%+v", entries)
+	}
+}
+
 func TestWritePreviewOutput(t *testing.T) {
 	store := newFakeStore()
 	store.papers["a1"] = pOne
@@ -445,10 +476,47 @@ func TestResolveManuscript_FetchMissIsUnresolved(t *testing.T) {
 	}
 }
 
+func TestResolveManuscript_CodeSpansStayLiteral(t *testing.T) {
+	store := newFakeStore()
+	store.papers["a1"] = pOne
+	fetcher := &fakeFetcher{paper: &pTwo}
+	src := "正文 [@a1]。\n\n行内 `[@doi:10.2/two]`。\n\n```markdown\n[@a1][@doi:10.2/two]\n```\n\n    [@doi:10.2/two]\n"
+	resolved, err := ResolveManuscript(context.Background(), store, fetcher, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Source != src {
+		t.Fatalf("代码区域不应被改写：\n%s", resolved.Source)
+	}
+	if len(resolved.Items) != 1 || len(resolved.Papers) != 1 || len(resolved.Unresolved) != 0 {
+		t.Fatalf("只应解析正文引用：items=%+v papers=%+v unresolved=%v", resolved.Items, resolved.Papers, resolved.Unresolved)
+	}
+	if fetcher.called != 0 {
+		t.Fatalf("代码区域不应触发反查，calls=%d", fetcher.called)
+	}
+	if got := FormatPreview(resolved).Text; got != "正文 [@doi:10.1/one — Attention Is All You Need]。\n\n行内 `[@doi:10.2/two]`。\n\n```markdown\n[@a1][@doi:10.2/two]\n```\n\n    [@doi:10.2/two]\n" {
+		t.Fatalf("渲染后代码区域应保持原样：\n%s", got)
+	}
+}
+
+func TestResolveManuscript_RepeatedPrefixedTokenFetchesOnce(t *testing.T) {
+	fetcher := &fakeFetcher{paper: &pOne}
+	resolved, err := ResolveManuscript(context.Background(), newFakeStore(), fetcher, "[@doi:10.1/one] 与 [@doi:10.1/one]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetcher.called != 1 {
+		t.Fatalf("相同 token 应复用反查结果，calls=%d", fetcher.called)
+	}
+	if len(resolved.Papers) != 1 || len(resolved.Items) != 2 {
+		t.Fatalf("重复引用应复用同一论文：papers=%d items=%d", len(resolved.Papers), len(resolved.Items))
+	}
+}
+
 func TestExpandCiteGroups_PrefixedTokenKeepsComma(t *testing.T) {
 	// 带前缀 token 内的逗号（含于标题/DOI）不应被分组拆分
 	src := "[@a1][@title:Smith, J. 2024]"
-	got := expandCiteGroups(src)
+	got := expandCiteGroupsProtected(src)
 	if !strings.Contains(got, "[@title:Smith, J. 2024]") {
 		t.Errorf("带前缀 token 应保持原样，got %q", got)
 	}
@@ -456,7 +524,7 @@ func TestExpandCiteGroups_PrefixedTokenKeepsComma(t *testing.T) {
 		t.Errorf("带前缀 token 不应被逗号拆分，got %q", got)
 	}
 	// 裸 token 分组行为不变（bodyCiteRe 只匹配 3-5 个纯字母的裸 citeKey）
-	got = expandCiteGroups("[@abc,def]")
+	got = expandCiteGroupsProtected("[@abc,def]")
 	if !strings.Contains(got, "[@abc]") || !strings.Contains(got, "[@def]") {
 		t.Errorf("裸 token 分组应拆分，got %q", got)
 	}

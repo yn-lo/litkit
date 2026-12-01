@@ -80,8 +80,12 @@ func TestFix_R21_PValue(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"结果显示 p=.03 显著。\n", "结果显示 P=0.030 显著。\n"},
 		{"结果显示 p=0.3 显著。\n", "结果显示 P=0.300 显著。\n"},
-		{"结果显示 P=0.0003 显著。\n", "结果显示 P<0.001 显著。\n"},
-		{"结果显示 P=0.03 显著。\n", "结果显示 P=0.030 显著。\n"},    // 默认 3 位
+		{"结果显示 P=0.0003 显著。\n", "结果显示 P=0.0003 显著。\n"}, // 不改变运算符与实际数值
+		{"结果显示 P<0.0003 显著。\n", "结果显示 P<0.0003 显著。\n"},
+		{"结果显示 P<=.0003 显著。\n", "结果显示 P<=0.0003 显著。\n"},
+		{"结果显示 P≤.0003 显著。\n", "结果显示 P≤0.0003 显著。\n"},
+		{"结果显示 p=0.0014 显著。\n", "结果显示 P=0.0014 显著。\n"}, // 不四舍五入
+		{"结果显示 p<0.03 显著。\n", "结果显示 P<0.030 显著。\n"},    // 仅补足最少小数位
 		{"结果显示 P>0.0001 显著。\n", "结果显示 P>0.0001 显著。\n"}, // 大于类保留原语义
 		{"结果显示 P≥0.0001 显著。\n", "结果显示 P≥0.0001 显著。\n"}, // 大于类同理
 		{"结果显示 p>.0001 显著。\n", "结果显示 P>0.0001 显著。\n"},  // 仅规范大写+前导零，保位数
@@ -192,6 +196,62 @@ func TestFix_UnfixableRulesNotIncluded(t *testing.T) {
 		if r.ID == "R7.2" || r.ID == "R1.5" {
 			t.Errorf("不可修规则 %s 不应在 FixableRules", r.ID)
 		}
+	}
+}
+
+// TestFix_VerifyClosedLoop 每个可修规则都应满足 verify → fix → verify 闭环。
+func TestFix_VerifyClosedLoop(t *testing.T) {
+	cases := []struct{ rule, content string }{
+		{"R1.2", "# 结果。\n"},
+		{"R1.4", "正文含**加粗**内容。\n"},
+		{"R2.1", "结果显示 p=.03 显著。\n"},
+		{"R3.1", "中文,内容。\n"},
+		{"R3.2", "他说\"你好\"。\n"},
+		{"R3.3", "约占10-16%左右。\n"},
+		{"R3.5", "标准偏差(SD)为5。\n"},
+		{"R3.6", "结果尚不明确...请复核。\n"},
+		{"R6.1", "结论成立。[@smith2020]\n"},
+		{"R7.1", "# 方法：实验设计\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.rule, func(t *testing.T) {
+			opts := Options{Lang: LangZH, Mode: ModeFinal, PaperType: PaperTypeEmpirical, Only: []string{tc.rule}}
+			if got := violationsOf(runContent(t, tc.content, DefaultSpec(), opts), tc.rule); len(got) == 0 {
+				t.Fatal("修复前应检出违规")
+			}
+			fixed, _ := fixContent(tc.content)
+			if got := violationsOf(runContent(t, fixed, DefaultSpec(), opts), tc.rule); len(got) != 0 {
+				t.Fatalf("修复后仍有违规: %v", got)
+			}
+		})
+	}
+}
+
+// TestFix_ProtectedMarkdownMatchesVerify 受保护区域不得出现 verify 报错但 fix 不处理的死循环。
+func TestFix_ProtectedMarkdownMatchesVerify(t *testing.T) {
+	cases := []struct{ rule, content string }{
+		{"R1.2", "# `结果。`\n"},
+		{"R1.4", "正文 `**加粗**`。\n"},
+		{"R2.1", "结果显示 `p=.03` 显著。\n"},
+		{"R3.1", "正文 `结果,显著`。\n"},
+		{"R3.2", "他说`\"你好\"`。\n"},
+		{"R3.3", "范围为 `10-16%`。\n"},
+		{"R3.5", "`结果(见表1)`。\n"},
+		{"R3.6", "`结果...`。\n"},
+		{"R6.1", "`结论。[@a]`\n"},
+		{"R7.1", "# `方法：设计`\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.rule, func(t *testing.T) {
+			opts := Options{Lang: LangZH, Mode: ModeFinal, PaperType: PaperTypeEmpirical, Only: []string{tc.rule}}
+			if got := violationsOf(runContent(t, tc.content, DefaultSpec(), opts), tc.rule); len(got) != 0 {
+				t.Fatalf("受保护 Markdown 不应报违规: %v", got)
+			}
+			fixed, rep := fixContent(tc.content)
+			if fixed != tc.content || rep.Total() != 0 {
+				t.Fatalf("受保护 Markdown 不应被修改: %q, applied=%v", fixed, rep.Applied)
+			}
+		})
 	}
 }
 

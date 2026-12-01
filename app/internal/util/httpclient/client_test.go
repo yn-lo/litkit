@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -40,6 +41,19 @@ func TestRetryWait_CapsRetryAfter(t *testing.T) {
 	resp.Header.Set("Retry-After", "2")
 	if got := c.retryWait(resp, 0); got != 2*time.Second {
 		t.Errorf("正常 Retry-After 应被尊重，got %v", got)
+	}
+}
+
+func TestRetryWait_HTTPDate(t *testing.T) {
+	c := New(Options{BackoffBaseMS: 10})
+	resp := &http.Response{Header: http.Header{}}
+	resp.Header.Set("Retry-After", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat))
+	if got := c.retryWait(resp, 0); got != maxRetryAfter {
+		t.Fatalf("未来 HTTP-date 应被解析并钳制为 %v，got %v", maxRetryAfter, got)
+	}
+	resp.Header.Set("Retry-After", time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat))
+	if got := c.retryWait(resp, 0); got <= 0 || got > maxRetryAfter {
+		t.Fatalf("过去 HTTP-date 应回落指数退避，got %v", got)
 	}
 }
 
@@ -119,6 +133,105 @@ func TestNew_withoutProxyBypassesProxy(t *testing.T) {
 	}
 	if hit.Load() {
 		t.Errorf("未配置代理时请求不应经过代理")
+	}
+}
+
+type staticResolver []netip.Addr
+
+func (r staticResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
+	return r, nil
+}
+
+type testRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f testRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestSSRFProtection_CustomTransport(t *testing.T) {
+	called := false
+	c := New(Options{TimeoutMS: 1000})
+	c.http.Transport = testRoundTripper(func(req *http.Request) (*http.Response, error) {
+		called = true
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok")), Header: make(http.Header)}, nil
+	})
+	c = c.WithSSRFProtection("public.example")
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1/admin", nil)
+	if _, err := c.Do(t.Context(), req); err == nil || called {
+		t.Fatalf("自定义 Transport 不应 panic，且未授权私网请求不得下发: err=%v called=%v", err, called)
+	}
+	req, _ = http.NewRequestWithContext(t.Context(), http.MethodGet, "http://public.example/paper.pdf", nil)
+	resp, err := c.Do(t.Context(), req)
+	if err != nil {
+		t.Fatalf("显式信任目标应继续使用自定义 Transport: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if !called {
+		t.Fatal("自定义 Transport 未被调用")
+	}
+}
+
+func TestSSRFProtection_BlocksMixedDNSResults(t *testing.T) {
+	c := New(Options{}).withSSRFProtection(nil, staticResolver{
+		netip.MustParseAddr("8.8.8.8"),
+		netip.MustParseAddr("127.0.0.1"),
+	})
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://public.example/paper.pdf", nil)
+	if _, err := c.Do(t.Context(), req); err == nil {
+		t.Fatal("DNS 结果中只要含私网地址就必须拒绝")
+	}
+}
+
+func TestSSRFProtection_RejectsDNSRebindingAtDial(t *testing.T) {
+	var hit atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hit.Store(true)
+		_, _ = w.Write([]byte("unexpected"))
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	u.Host = "localhost:" + u.Port()
+	// 首次校验假装得到公网地址；实际拨号仍由系统把 localhost 解析为回环地址。
+	c := New(Options{TimeoutMS: 1000}).withSSRFProtection(nil, staticResolver{netip.MustParseAddr("8.8.8.8")})
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, u.String(), nil)
+	if _, err := c.Do(t.Context(), req); err == nil {
+		t.Fatal("实际拨号到私网地址时必须拒绝")
+	}
+	if hit.Load() {
+		t.Fatal("DNS rebinding 请求不应到达目标服务器")
+	}
+}
+
+func TestSSRFProtection_ExactPrivateAllowlist(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	c := New(Options{TimeoutMS: 1000}).WithSSRFProtection("127.0.0.1")
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+	resp, err := c.Do(t.Context(), req)
+	if err != nil {
+		t.Fatalf("显式白名单应允许本地测试服务器: %v", err)
+	}
+	body, err := ReadAll(resp)
+	if err != nil || string(body) != "ok" {
+		t.Fatalf("白名单请求应成功，got %q, err=%v", body, err)
+	}
+}
+
+func TestValidateIP_SpecialRanges(t *testing.T) {
+	for _, raw := range []string{
+		"127.0.0.1", "10.1.2.3", "100.64.0.1", "169.254.169.254",
+		"192.0.2.1", "::1", "::ffff:127.0.0.1", "fc00::1", "fe80::1", "64:ff9b::7f00:1",
+	} {
+		if err := validateIP(netip.MustParseAddr(raw)); err == nil {
+			t.Errorf("应拒绝保留/私网地址 %s", raw)
+		}
+	}
+	for _, raw := range []string{"8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"} {
+		if err := validateIP(netip.MustParseAddr(raw)); err != nil {
+			t.Errorf("公网地址 %s 不应被拒绝: %v", raw, err)
+		}
 	}
 }
 

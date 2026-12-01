@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"litkit/internal/config"
+	"litkit/internal/core"
 	"litkit/internal/lint"
 )
 
@@ -76,6 +77,9 @@ func TestInitWorkdir_createsFiles(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
 			t.Errorf("应生成 %s：%v", rel, err)
 		}
+	}
+	if _, err := core.LoadVerifierModels(filepath.Join(dir, ".litkit", "verifier_models.json")); err != nil {
+		t.Fatalf("生成的 verifier_models.json 应可加载: %v", err)
 	}
 	// .agents/skills/ Agent Skills（仓库级标准位置）
 	skillPath := filepath.Join(dir, ".agents", "skills", "litkit", "SKILL.md")

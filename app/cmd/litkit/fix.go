@@ -28,19 +28,33 @@ func newFixCmd(cfg *config.Config) *cobra.Command {
 文件原地覆盖；修复后建议再跑 litkit verify 验证。`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			lang, _ := cmd.Flags().GetString("lang")
+			paperType, _ := cmd.Flags().GetString("type")
 			ruleFlag, _ := cmd.Flags().GetString("rule")
 			skipFlag, _ := cmd.Flags().GetString("skip")
-			// 加载阈值配置（供 R2.1 P 值小数位等规则读取；未配置时自动回落默认）。
-			spec, err := loadVerifySpec(cfg.WorkDir, "", "")
+			if lang != "" && lang != lint.LangZH && lang != lint.LangEN {
+				return &paramError{msg: fmt.Sprintf("fix: 无效 lang %q（可选 zh|en）", lang)}
+			}
+			if paperType != "" && !lint.IsValidPaperType(paperType) {
+				return &paramError{msg: fmt.Sprintf("fix: 无效 type %q（可选 %s）", paperType, lint.PaperTypesLabel())}
+			}
+			if err := validateRuleIDs(ruleFlag); err != nil {
+				return &paramError{msg: "fix: " + err.Error()}
+			}
+			if err := validateRuleIDs(skipFlag); err != nil {
+				return &paramError{msg: "fix: " + err.Error()}
+			}
+			if err := validateFixRuleIDs(ruleFlag); err != nil {
+				return &paramError{msg: "fix: " + err.Error()}
+			}
+			// 与 verify 使用同一语言/类型规范；未显式指定时采用配置语言并推断类型。
+			spec, err := loadVerifySpec(cfg.WorkDir, paperType, lang)
 			if err != nil {
 				return err
 			}
 			// spec 级 skip_rules 与 verify 保持一致：永久跳过，等效每次携带 --skip
 			skip := append(splitCSV(skipFlag), spec.SkipRules...)
 			rules := filterFixRules(lint.FixableRules(), splitCSV(ruleFlag), skip, spec)
-			if len(rules) == 0 {
-				return &paramError{msg: "fix: 无可用的可修规则（检查 --rule/--skip 与 spec 的 skip_rules）"}
-			}
 			files := map[string]lint.FixReport{}
 			for _, p := range args {
 				data, err := os.ReadFile(p)
@@ -74,6 +88,12 @@ func newFixCmd(cfg *config.Config) *cobra.Command {
 			}{Files: files})
 		},
 	}
+	langDefault := ""
+	if cfg != nil && cfg.Lang != "" {
+		langDefault = cfg.Lang
+	}
+	cmd.Flags().String("lang", langDefault, "写作语言 zh|en（默认 LITKIT_LANG；未配置时自动检测）")
+	cmd.Flags().String("type", "", fmt.Sprintf("论文类型 %s（空=从已有 spec 自动检测）", lint.PaperTypesLabel()))
 	cmd.Flags().String("rule", "", "仅修正指定规则（逗号分隔，如 R3.1,R3.2）")
 	cmd.Flags().String("skip", "", "跳过指定规则（逗号分隔）")
 	return cmd
@@ -99,6 +119,20 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmpName, path)
+}
+
+// validateFixRuleIDs 拒绝已注册但不可自动修 rule，避免 fix 静默跳过人工规则。
+func validateFixRuleIDs(ruleFlag string) error {
+	fixable := map[string]bool{}
+	for _, r := range lint.FixableRules() {
+		fixable[r.ID] = true
+	}
+	for _, id := range splitCSV(ruleFlag) {
+		if !fixable[id] {
+			return fmt.Errorf("规则 %q 不可自动修正（可用规则见 `litkit rules`）", id)
+		}
+	}
+	return nil
 }
 
 // filterFixRules 按 --rule/--skip 与 spec 的 lang/type 过滤可修规则。

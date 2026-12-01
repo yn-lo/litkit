@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -90,9 +91,9 @@ func exportPapers(d *deps, args []string, keysFlag string, allFlag bool) ([]mode
 		if allFlag && len(keys) > 0 {
 			return nil, &paramError{msg: "export: --keys 与 --all 只能指定一个"}
 		}
-		st := d.Store()
-		if st == nil {
-			return nil, noStoreError()
+		st, err := d.OpenStore()
+		if err != nil {
+			return nil, err
 		}
 		if allFlag {
 			return st.AllPapers()
@@ -137,15 +138,16 @@ func readPapersFile(path string) ([]model.Paper, error) {
 	return dedupPapers(wrapper.Papers), nil
 }
 
-// dedupPapers 按 citeKey 去重（保留首次出现），空 citeKey 不参与去重，
-// 避免相同文献在导出中出现重复 BibTeX 键。
+// dedupPapers 按 citeKey 去重（不区分大小写，保留首次出现），空 citeKey 不参与去重。
+// BibTeX 批量渲染另行保证键唯一，因此无 citeKey 的文献仍应保留。
 func dedupPapers(ps []model.Paper) []model.Paper {
 	seen := make(map[string]bool, len(ps))
 	out := make([]model.Paper, 0, len(ps))
 	for _, p := range ps {
-		if p.CiteKey == "" || !seen[p.CiteKey] {
-			if p.CiteKey != "" {
-				seen[p.CiteKey] = true
+		key := strings.ToLower(strings.TrimSpace(p.CiteKey))
+		if key == "" || !seen[key] {
+			if key != "" {
+				seen[key] = true
 			}
 			out = append(out, p)
 		}

@@ -77,28 +77,47 @@ var idTypePrefixes = []string{"doi:", "pmid:", "arxiv:", "title:"}
 // 语义未命中（库中无此条目）只记入 Unresolved 不中断流水线；运行错误向上返回。
 // 先解析一次，正式渲染与 preview 视图共享同一结果，避免 [@doi:] 重复联网反查。
 func ResolveManuscript(ctx context.Context, store PaperStore, fetcher Fetcher, src string) (*ResolvedManuscript, error) {
-	src = expandCiteGroups(src)
+	src = expandCiteGroupsProtected(src)
 	matches := placeholderRe.FindAllStringSubmatchIndex(src, -1)
+	protected := markdownCodeRanges(src)
+	items := make([]ResolvedItem, 0, len(matches))
+	for _, m := range matches {
+		if !insideCodeRange(protected, m[0], m[1]) {
+			items = append(items, ResolvedItem{
+				Start: m[0], End: m[1], Token: src[m[2]:m[3]], Raw: src[m[0]:m[1]],
+			})
+		}
+	}
 	res := &ResolvedManuscript{
 		Source:     src,
-		Items:      make([]ResolvedItem, len(matches)),
+		Items:      items,
 		Unresolved: make([]string, 0),
 	}
-	seen := make(map[string]int)    // paper.ID → Papers 下标
-	unseen := make(map[string]bool) // 已记入 Unresolved 的 token（去重）
+	seen := make(map[string]int)             // paper.ID → Papers 下标
+	unseen := make(map[string]bool)          // 已记入 Unresolved 的 token（去重）
+	resolved := make(map[string]tokenResult) // 同一 token 只查库/联网一次
 
-	for i, m := range matches {
-		token := src[m[2]:m[3]]
-		p, err := resolvePaper(ctx, store, fetcher, token)
-		if err != nil {
+	for i := range res.Items {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		m := &res.Items[i]
+		token := m.Token
+		r, ok := resolved[token]
+		if !ok {
+			r.paper, r.err = resolvePaper(ctx, store, fetcher, token)
+			resolved[token] = r
+		}
+		if r.err != nil {
+			return nil, r.err
+		}
+		p := r.paper
 		if p == nil {
 			if !unseen[token] {
 				unseen[token] = true
 				res.Unresolved = append(res.Unresolved, token)
 			}
-			res.Items[i] = ResolvedItem{Start: m[0], End: m[1], Token: token, Raw: src[m[0]:m[1]], PaperIndex: -1}
+			m.PaperIndex = -1
 			continue
 		}
 		if p.ID == "" {
@@ -110,9 +129,15 @@ func ResolveManuscript(ctx context.Context, store PaperStore, fetcher Fetcher, s
 			seen[p.ID] = idx
 			res.Papers = append(res.Papers, *p)
 		}
-		res.Items[i] = ResolvedItem{Start: m[0], End: m[1], Token: token, Raw: src[m[0]:m[1]], PaperIndex: idx}
+		m.PaperIndex = idx
 	}
 	return res, nil
+}
+
+// tokenResult 缓存单个 token 的语义结果；错误在首次出现时直接终止本次解析。
+type tokenResult struct {
+	paper *model.Paper
+	err   error
 }
 
 // FormatManuscript 用 CSL 样式渲染正文引用标记与文末列表。
@@ -200,26 +225,176 @@ func FormatPreview(res *ResolvedManuscript) *ManuscriptResult {
 	return out
 }
 
-// expandCiteGroups 把 [@a,b] 拆成 [@a] [@b]；带前缀 token（identifier 内可能含逗号）保持原样。
-func expandCiteGroups(src string) string {
-	return bodyCiteRe.ReplaceAllStringFunc(src, func(raw string) string {
-		body := raw[2 : len(raw)-1]
-		if _, _, ok := splitPrefixed(body); ok {
-			return raw
+// expandCiteGroupsProtected 仅改写正文中的裸引用组，代码示例保持原样。
+func expandCiteGroupsProtected(src string) string {
+	ranges := markdownCodeRanges(src)
+	matches := bodyCiteRe.FindAllStringIndex(src, -1)
+	if len(matches) == 0 {
+		return src
+	}
+	var b strings.Builder
+	pos := 0
+	for _, m := range matches {
+		b.WriteString(src[pos:m[0]])
+		raw := src[m[0]:m[1]]
+		if insideCodeRange(ranges, m[0], m[1]) {
+			b.WriteString(raw)
+		} else {
+			b.WriteString(expandCiteGroup(raw))
 		}
-		parts := strings.Split(body, ",")
-		if len(parts) == 1 {
-			return raw
+		pos = m[1]
+	}
+	b.WriteString(src[pos:])
+	return b.String()
+}
+
+func expandCiteGroup(raw string) string {
+	body := raw[2 : len(raw)-1]
+	if _, _, ok := splitPrefixed(body); ok {
+		return raw
+	}
+	parts := strings.Split(body, ",")
+	if len(parts) == 1 {
+		return raw
+	}
+	var b strings.Builder
+	for i, part := range parts {
+		if i > 0 {
+			b.WriteByte(' ')
 		}
-		var b strings.Builder
-		for i, part := range parts {
-			if i > 0 {
-				b.WriteByte(' ')
+		b.WriteString("[@" + strings.TrimSpace(part) + "]")
+	}
+	return b.String()
+}
+
+// markdownRange 是源码中的半开字节区间。
+type markdownRange struct{ start, end int }
+
+// markdownCodeRanges 识别围栏代码、缩进代码和行内代码，供引用解析统一跳过。
+func markdownCodeRanges(src string) []markdownRange {
+	var ranges []markdownRange
+	fenceChar, fenceLen, offset := byte(0), 0, 0
+	for offset < len(src) {
+		line, end := markdownLine(src, offset)
+		if fenceChar != 0 {
+			if closesMarkdownFence(line, fenceChar, fenceLen) {
+				ranges[len(ranges)-1] = markdownRange{ranges[len(ranges)-1].start, end}
+				fenceChar = 0
 			}
-			b.WriteString("[@" + strings.TrimSpace(part) + "]")
+		} else if ch, n, ok := opensMarkdownFence(line); ok {
+			ranges = append(ranges, markdownRange{offset, end})
+			fenceChar, fenceLen = ch, n
+		} else {
+			if isIndentedCode(line) {
+				ranges = append(ranges, markdownRange{offset, end})
+			} else {
+				ranges = append(ranges, inlineCodeRanges(line, offset)...)
+			}
 		}
-		return b.String()
-	})
+		offset = end
+	}
+	if fenceChar != 0 && len(ranges) > 0 {
+		ranges[len(ranges)-1].end = len(src)
+	}
+	return ranges
+}
+
+func markdownLine(src string, offset int) (line string, end int) {
+	end = len(src)
+	if idx := strings.IndexByte(src[offset:], '\n'); idx >= 0 {
+		end = offset + idx + 1
+	}
+	contentEnd := end
+	if contentEnd > offset && src[contentEnd-1] == '\n' {
+		contentEnd--
+	}
+	if contentEnd > offset && src[contentEnd-1] == '\r' {
+		contentEnd--
+	}
+	return src[offset:contentEnd], end
+}
+
+func isIndentedCode(line string) bool {
+	return strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "    ")
+}
+
+func inlineCodeRanges(line string, offset int) []markdownRange {
+	var ranges []markdownRange
+	for i := 0; i < len(line); {
+		if line[i] != '`' || isEscaped(line, i) {
+			i++
+			continue
+		}
+		n := 1
+		for i+n < len(line) && line[i+n] == '`' {
+			n++
+		}
+		if close := inlineCodeEnd(line, i+n, n); close >= 0 {
+			ranges = append(ranges, markdownRange{offset + i, offset + close})
+			i = close
+		} else {
+			i += n
+		}
+	}
+	return ranges
+}
+
+func opensMarkdownFence(line string) (byte, int, bool) {
+	indent := len(line) - len(strings.TrimLeft(line, " "))
+	if indent > 3 || indent == len(line) || (line[indent] != '`' && line[indent] != '~') {
+		return 0, 0, false
+	}
+	ch := line[indent]
+	n := 1
+	for indent+n < len(line) && line[indent+n] == ch {
+		n++
+	}
+	if n < 3 || (ch == '`' && strings.Contains(line[indent+n:], "`")) {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func closesMarkdownFence(line string, ch byte, length int) bool {
+	line = strings.TrimLeft(line, " ")
+	if len(line)-len(strings.TrimLeft(line, " ")) > 3 || !strings.HasPrefix(line, strings.Repeat(string(ch), length)) {
+		return false
+	}
+	return strings.Trim(line[length:], " \t\r") == ""
+}
+
+func inlineCodeEnd(line string, start, length int) int {
+	delim := strings.Repeat("`", length)
+	for pos := start; pos < len(line); {
+		offset := strings.Index(line[pos:], delim)
+		if offset < 0 {
+			return -1
+		}
+		i := pos + offset
+		end := i + length
+		if (i == 0 || line[i-1] != '`') && (end == len(line) || line[end] != '`') && !isEscaped(line, i) {
+			return end
+		}
+		pos = end
+	}
+	return -1
+}
+
+func isEscaped(s string, i int) bool {
+	n := 0
+	for i > n && s[i-n-1] == '\\' {
+		n++
+	}
+	return n%2 == 1
+}
+
+func insideCodeRange(ranges []markdownRange, start, end int) bool {
+	for _, r := range ranges {
+		if start < r.end && end > r.start {
+			return true
+		}
+	}
+	return false
 }
 
 // resolvePaper 解析单个 token 为论文；语义未命中返回 (nil, nil)，运行错误向上返回。
@@ -386,35 +561,149 @@ func formattedContent(res *ManuscriptResult, heading string) string {
 // 返回 逻辑名 → 绝对路径 映射（ManuscriptFormatted/ManuscriptBib/ManuscriptRIS）；
 // 不含 docx（由调用方按需经 PandocToDocx 转换）。
 func WriteManuscriptOutputs(outDir, base, ts string, res *ManuscriptResult, heading string) (map[string]string, error) {
-	files := make(map[string]string)
-	text := formattedContent(res, heading)
-	name := base + "_" + ts + ".md"
-	if err := os.WriteFile(filepath.Join(outDir, name), []byte(text), manuscriptFilePerm); err != nil {
-		return nil, fmt.Errorf("manuscript: 写入 %s 失败: %w", name, err)
+	outputs := []manuscriptOutput{
+		{name: base + "_" + ts + ".md", data: []byte(formattedContent(res, heading))},
+		{name: base + "_" + ts + ".bib", data: []byte(BibTeXFromPapers(res.Papers))},
+		{name: base + "_" + ts + ".ris", data: []byte(RISFromPapers(res.Papers))},
 	}
-	files[ManuscriptFormatted] = filepath.Join(outDir, name)
-
-	if err := os.WriteFile(filepath.Join(outDir, base+"_"+ts+".bib"), []byte(BibTeXFromPapers(res.Papers)), manuscriptFilePerm); err != nil {
-		return nil, fmt.Errorf("manuscript: 写入 bib 失败: %w", err)
+	if err := writeOutputFiles(outDir, outputs); err != nil {
+		return nil, err
 	}
-	files[ManuscriptBib] = filepath.Join(outDir, base+"_"+ts+".bib")
-
-	if err := os.WriteFile(filepath.Join(outDir, base+"_"+ts+".ris"), []byte(RISFromPapers(res.Papers)), manuscriptFilePerm); err != nil {
-		return nil, fmt.Errorf("manuscript: 写入 ris 失败: %w", err)
-	}
-	files[ManuscriptRIS] = filepath.Join(outDir, base+"_"+ts+".ris")
-	return files, nil
+	return map[string]string{
+		ManuscriptFormatted: filepath.Join(outDir, outputs[0].name),
+		ManuscriptBib:       filepath.Join(outDir, outputs[1].name),
+		ManuscriptRIS:       filepath.Join(outDir, outputs[2].name),
+	}, nil
 }
 
 // WritePreviewOutput 额外写出 preview 版本 md（{base}_{ts}.preview.md）。
 // 供 --preview 时与正常 formatted.md 并存输出，便于人工核查引用指向。
 func WritePreviewOutput(outDir, base, ts string, res *ManuscriptResult, heading string) (string, error) {
-	text := formattedContent(res, heading)
 	name := base + "_" + ts + ".preview.md"
-	if err := os.WriteFile(filepath.Join(outDir, name), []byte(text), manuscriptFilePerm); err != nil {
-		return "", fmt.Errorf("manuscript: 写入 preview 失败: %w", err)
+	if err := writeOutputFiles(outDir, []manuscriptOutput{{name: name, data: []byte(formattedContent(res, heading))}}); err != nil {
+		return "", err
 	}
 	return filepath.Join(outDir, name), nil
+}
+
+type manuscriptOutput struct {
+	name string
+	data []byte
+}
+
+type stagedOutput struct {
+	manuscriptOutput
+	path, temp, backup string
+	backedUp           bool
+	committed          bool
+}
+
+// writeOutputFiles 先在同目录写齐临时文件，再逐个原子替换；任一步失败都回滚已提交文件。
+// 已有普通文件先移到同目录备份，避免跨平台 Rename 覆盖语义差异造成数据丢失。
+func writeOutputFiles(outDir string, outputs []manuscriptOutput) error {
+	staged := make([]stagedOutput, len(outputs))
+	if err := preflightOutputs(outDir, outputs, staged); err != nil {
+		return err
+	}
+	if err := stageOutputFiles(outDir, staged); err != nil {
+		return err
+	}
+	return commitOutputFiles(staged)
+}
+
+func preflightOutputs(outDir string, outputs []manuscriptOutput, staged []stagedOutput) error {
+	for i, out := range outputs {
+		path := filepath.Join(outDir, out.name)
+		info, err := os.Lstat(path)
+		switch {
+		case err == nil && !info.Mode().IsRegular():
+			return fmt.Errorf("manuscript: 写入 %s 失败: 目标不是普通文件", out.name)
+		case err != nil && !os.IsNotExist(err):
+			return fmt.Errorf("manuscript: 检查 %s 失败: %w", out.name, err)
+		}
+		staged[i].manuscriptOutput = out
+		staged[i].path = path
+	}
+	return nil
+}
+
+func cleanupOutputTemps(staged []stagedOutput) {
+	for _, out := range staged {
+		if out.temp != "" {
+			_ = os.Remove(out.temp)
+		}
+	}
+}
+
+func stageOutputFiles(outDir string, staged []stagedOutput) error {
+	for i := range staged {
+		f, err := os.CreateTemp(outDir, "."+staged[i].name+".*.tmp")
+		if err != nil {
+			cleanupOutputTemps(staged)
+			return fmt.Errorf("manuscript: 创建 %s 临时文件失败: %w", staged[i].name, err)
+		}
+		staged[i].temp = f.Name()
+		if err = f.Chmod(manuscriptFilePerm); err == nil {
+			_, err = f.Write(staged[i].data)
+		}
+		if err == nil {
+			err = f.Sync()
+		}
+		closeErr := f.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			cleanupOutputTemps(staged)
+			return fmt.Errorf("manuscript: 写入 %s 临时文件失败: %w", staged[i].name, err)
+		}
+	}
+	return nil
+}
+
+func commitOutputFiles(staged []stagedOutput) error {
+	for i := range staged {
+		out := &staged[i]
+		if _, err := os.Lstat(out.path); err == nil {
+			out.backup = out.temp + ".bak"
+			if err := os.Rename(out.path, out.backup); err != nil {
+				rollbackOutputs(staged)
+				cleanupOutputTemps(staged)
+				return fmt.Errorf("manuscript: 备份 %s 失败: %w", out.name, err)
+			}
+			out.backedUp = true
+		} else if !os.IsNotExist(err) {
+			rollbackOutputs(staged)
+			cleanupOutputTemps(staged)
+			return fmt.Errorf("manuscript: 检查 %s 失败: %w", out.name, err)
+		}
+		if err := os.Rename(out.temp, out.path); err != nil {
+			rollbackOutputs(staged)
+			cleanupOutputTemps(staged)
+			return fmt.Errorf("manuscript: 提交 %s 失败: %w", out.name, err)
+		}
+		out.temp = ""
+		out.committed = true
+	}
+	for _, out := range staged {
+		if out.backedUp {
+			_ = os.Remove(out.backup)
+		}
+	}
+	return nil
+}
+
+// rollbackOutputs 恢复已备份目标并删除本次新提交的文件；恢复失败时保留备份供人工恢复。
+func rollbackOutputs(staged []stagedOutput) {
+	for i := len(staged) - 1; i >= 0; i-- {
+		out := &staged[i]
+		if out.committed {
+			_ = os.Remove(out.path)
+		}
+		if out.backedUp {
+			_ = os.Rename(out.backup, out.path)
+		}
+	}
 }
 
 // PandocToDocx 调用 pandoc 将 markdown 转为 docx（FR-REF-11）。

@@ -18,13 +18,22 @@ type Source struct {
 	bodyIdx []int
 }
 
-// isRefsHeading 判断是否为参考文献段标题：标题文字包含"参考文献"或"references"即认定。
+// isRefsHeading 仅识别规范的参考文献标题及有限别名，避免把
+// “References to methods”等普通章节误判为参考文献段。
 func isRefsHeading(trimmed string) bool {
 	if !strings.HasPrefix(trimmed, "#") {
 		return false
 	}
-	title := strings.ToLower(strings.TrimSpace(strings.TrimLeft(trimmed, "#")))
-	return strings.Contains(title, "参考文献") || strings.Contains(title, "references")
+	_, _, text := headingLevel(trimmed)
+	title := strings.ToLower(strings.TrimSpace(strings.Trim(text, "：:")))
+	title = strings.NewReplacer("（", "(", "）", ")", " ", "").Replace(title)
+	switch title {
+	case "参考文献", "主要参考文献", "参考文献(references)", "主要参考文献(references)", "参考资料",
+		"references", "referencelist", "bibliography", "workscited":
+		return true
+	default:
+		return false
+	}
 }
 
 // ParseSource 从文件路径解析 Source（无 spec，全部行参与分段）。

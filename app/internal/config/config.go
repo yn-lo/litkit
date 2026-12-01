@@ -90,9 +90,8 @@ func DiscoverEnvFile() string {
 func discoverProjectEnvFile() string {
 	// 1. LITKIT_ENV_FILE 显式指定
 	if p := os.Getenv("LITKIT_ENV_FILE"); p != "" {
-		if fileExists(p) {
-			return p
-		}
+		// 显式路径必须由 loadEnvFile 校验并可报告错误，不得静默回退到其他项目配置。
+		return p
 	}
 	// 2. WORK_DIR/.env
 	if wd := os.Getenv("LITKIT_WORK_DIR"); wd != "" {

@@ -67,7 +67,7 @@ All configuration is read from the project-root `.env` (customizable via `LITKIT
 | `LITKIT_SEARCH_SOURCES` / `LITKIT_SEARCH_EXCLUDE_SOURCES` | Optional; default source allowlist / exclusions (comma-separated; overridden by explicit `-s`, unknown names warn and are ignored) |
 | `LITKIT_UNPAYWALL_EMAIL`                           | Optional; Unpaywall requires an email (OA channel is skipped without it)              |
 | `LITKIT_SCI_HUB_URL` / `LITKIT_FETCH_DOWNLOAD_DIR` | Optional; Sci-Hub mirror (default sci-hub.se) / PDF download directory (default `WORK_DIR/downloads`) |
-| `LITKIT_LLM_API_KEY` / `LITKIT_LLM_BASE_URL` / `LITKIT_LLM_TIMEOUT_MS` | Optional; LLM citation-scoring credentials, endpoint and per-call timeout (default 30000 ms). Global fallback; prefer per-model `api_key`/`base_url` in `.litkit/verifier_models.json` (JSON wins), and `LITKIT_LLM_API_KEY_<MODEL_ID_UPPERCASE>` per-model naming is also supported |
+| `LITKIT_LLM_API_KEY` / `LITKIT_LLM_BASE_URL` / `LITKIT_LLM_TIMEOUT_MS` | Optional; LLM citation-scoring credentials, endpoint and per-call timeout (default 30000 ms). API keys must come from environment variables; plaintext `api_key` in `.litkit/verifier_models.json` is rejected. `LITKIT_LLM_API_KEY_<MODEL_ID_UPPERCASE>` overrides the global value per model |
 
 See [`app/.env.example`](app/.env.example) for the full list with inline comments.
 

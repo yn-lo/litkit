@@ -46,10 +46,11 @@ type FetchResult struct {
 type FulltextFetcher struct {
 	store          *storage.Store
 	client         *httpclient.Client
-	unpaywallBase  string // 测试可覆盖，默认 https://api.unpaywall.org/v2
-	unpaywallEmail string // 无 email 时跳过 Unpaywall（FR-FETCH-02）
-	sciHubBase     string // 兜底镜像，默认来自 config（https://sci-hub.se）
-	downloadDir    string // PDF 落盘目录，默认 <WorkDir>/downloads
+	pdfClient      *httpclient.Client // 第三方 PDF 直链专用：默认启用 SSRF 防护
+	unpaywallBase  string             // 测试可覆盖，默认 https://api.unpaywall.org/v2
+	unpaywallEmail string             // 无 email 时跳过 Unpaywall（FR-FETCH-02）
+	sciHubBase     string             // 兜底镜像，默认来自 config（https://sci-hub.se）
+	downloadDir    string             // PDF 落盘目录，默认 <WorkDir>/downloads
 }
 
 const (
@@ -75,6 +76,7 @@ func NewFulltextFetcher(store *storage.Store, client *httpclient.Client, unpaywa
 	return &FulltextFetcher{
 		store:          store,
 		client:         client,
+		pdfClient:      client.WithSSRFProtection(),
 		unpaywallBase:  defaultUnpaywallBase,
 		unpaywallEmail: strings.TrimSpace(unpaywallEmail),
 		sciHubBase:     strings.TrimRight(sciHubURL, "/"),
@@ -82,7 +84,7 @@ func NewFulltextFetcher(store *storage.Store, client *httpclient.Client, unpaywa
 	}
 }
 
-// Fetch 取回论文全文：ref 为 cite_key（3 字母）或 DOI。
+// Fetch 取回论文全文：ref 为 cite_key（3–5 位字母）或 DOI。
 //
 // 返回 (nil, error) 表示库中无此论文 / 无 DOI / 两个源均未命中 / 下载或抽取失败。
 // 抽取失败不删除已落盘 PDF（FR-FETCH-05）。
@@ -156,9 +158,9 @@ func (f *FulltextFetcher) Fetch(ctx context.Context, ref string) (*FetchResult, 
 	return &FetchResult{CiteKey: p.CiteKey, PdfPath: pdfPath, Fulltext: text, Via: via}, nil
 }
 
-// lookup 定位论文：3 字母纯字母视为 cite_key，否则按 DOI 查询。
+// lookup 定位论文：3–5 位纯字母视为 cite_key，否则按 DOI 查询。
 func (f *FulltextFetcher) lookup(ref string) (*model.Paper, error) {
-	if len(ref) == 3 && isAlphaOnly(ref) {
+	if len(ref) >= 3 && len(ref) <= 5 && isAlphaOnly(ref) {
 		if p, err := f.store.GetByCiteKey(ref); err != nil {
 			return nil, fmt.Errorf("fetch: 按 cite_key 查询: %w", err)
 		} else if p != nil {
@@ -357,7 +359,7 @@ func (f *FulltextFetcher) downloadPDF(ctx context.Context, pdfURL, citeKey strin
 	}
 	req.Header.Set("User-Agent", browserUA)
 	req.Header.Set("Accept", "application/pdf,*/*")
-	resp, err := f.client.Do(ctx, req)
+	resp, err := f.pdfClient.Do(ctx, req)
 	if err != nil {
 		return "", err
 	}

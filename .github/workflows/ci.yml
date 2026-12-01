@@ -25,7 +25,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.9"
+          go-version: "1.26.11"
           cache-dependency-path: app/go.sum
 
       - name: Format check (gofmt)
@@ -40,7 +40,7 @@ jobs:
       - name: Lint
         working-directory: app
         run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
           golangci-lint run ./... --config ../.harness/constraints/style/.golangci.yml
 
       - name: Vet
@@ -56,28 +56,66 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.9"
+          go-version: "1.26.11"
           cache-dependency-path: app/go.sum
 
-      - name: Unit tests (offline hermetic)
+      - name: Unit tests (offline hermetic, shuffled)
         working-directory: app
-        run: go test ./...
+        run: go test -count=1 -shuffle=on ./...
 
       - name: Coverage gate (>= 60%)
         working-directory: app
         run: |
-          go test ./... -coverprofile=coverage.out
-          go tool cover -func=coverage.out | tail -1
+          go test -count=1 -shuffle=on ./... -coverprofile=coverage.out
+          pct=$(go tool cover -func=coverage.out | awk '/^total:/{gsub(/%/,"",$NF); print $NF}')
+          if [ -z "$pct" ]; then echo "::error::coverage parse failed"; exit 1; fi
+          echo "Coverage: $pct%"
+          awk "BEGIN{exit ($pct < 60)}" || { echo "::error::coverage $pct% < 60%"; exit 1; }
 
       - name: Architecture check (layer direction)
         run: |
           cd .harness/constraints/arch
           go run .
+          go test .
 
       - name: Interface consistency (CLI vs api.md)
         run: |
           cd .harness/constraints/sync
           go run .
+
+  race:
+    name: Race detector
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.11"
+          cache-dependency-path: app/go.sum
+
+      - name: Tests with race detector
+        working-directory: app
+        run: go test -count=1 -race -shuffle=on ./...
+
+  security:
+    name: Vulnerability scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.11"
+          cache-dependency-path: app/go.sum
+
+      - name: govulncheck
+        working-directory: app
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          govulncheck ./...
 
   docs:
     name: Docs freshness + broken links
@@ -88,7 +126,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.9"
+          go-version: "1.26.11"
 
       - name: Specs docs freshness (< 60 days)
         run: |
@@ -114,7 +152,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.9"
+          go-version: "1.26.11"
           cache-dependency-path: app/go.sum
 
       - name: Build

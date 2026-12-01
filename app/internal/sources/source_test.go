@@ -1,9 +1,34 @@
 package sources
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	"litkit/internal/util/httpclient"
 )
+
+func TestBaseSourceDo_NilLimiter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	b := NewBaseSource("test", httpclient.New(httpclient.Options{}), nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := b.Do(context.Background(), req)
+	if err != nil {
+		t.Fatalf("nil limiter 应表示不限速: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
 
 func TestSplitAuthorName_lastSpace(t *testing.T) {
 	// "Given [Middle] Family"：必须按最后一个空白切分，否则中间名会被当成姓氏一部分

@@ -63,7 +63,7 @@ type cachedInfo struct {
 
 // CredentialsFn 按模型 ID 解析 env 回落凭据（key, baseURL）。
 // 由入口层注入（config.LLMCredentials），core 不直接依赖 config。
-// 优先级：JSON 明文 api_key/base_url > env 回落。
+// 优先级：运行时 APIKey/base_url > creds 提供的环境变量回落。
 type CredentialsFn func(modelID string) (apiKey, baseURL string)
 
 // NewScorerEngine 创建扇出评分引擎。
@@ -71,7 +71,7 @@ type CredentialsFn func(modelID string) (apiKey, baseURL string)
 // 参数：
 //   - store：存储层（缓存读写）
 //   - cfg：verifier_models.json 解析后的配置
-//   - creds：env 回落凭据解析（JSON 未填 api_key 时使用；key 仍为空则跳过该模型）
+//   - creds：环境变量凭据解析（运行时 APIKey 为空时使用；key 仍为空则跳过该模型）
 //   - timeout：LLM 单次评分超时
 //   - proxy：入口层校验后的显式代理（nil=直连）
 //
@@ -83,6 +83,9 @@ func NewScorerEngine(store *storage.Store, cfg *VerifierModels, creds Credential
 
 	var scorers []Scorer
 	weights := map[string]float64{}
+	if creds == nil {
+		creds = func(string) (string, string) { return "", "" }
+	}
 	for _, m := range cfg.Models {
 		if !m.Enabled {
 			continue

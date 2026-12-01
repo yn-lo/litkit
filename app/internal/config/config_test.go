@@ -95,6 +95,13 @@ func TestLoadEnvFile_caseInsensitivePrefix(t *testing.T) {
 	}
 }
 
+func TestLoad_explicitMissingEnvFileFails(t *testing.T) {
+	t.Setenv("LITKIT_ENV_FILE", filepath.Join(t.TempDir(), "missing.env"))
+	if _, err := Load(); err == nil {
+		t.Fatal("显式指定的 .env 不存在时应报错，不得回退到其他项目配置")
+	}
+}
+
 func TestDiscoverEnvFile_explicitEnvFile(t *testing.T) {
 	dir := t.TempDir()
 	p := writeEnv(t, dir, "LITKIT_LANG=en\n")
@@ -144,6 +151,7 @@ func TestDiscoverEnvFile_notFound(t *testing.T) {
 }
 
 func TestDiscoverEnvFile_ignoresGlobalConfig(t *testing.T) {
+	unsetEnv(t, "LITKIT_LANG")
 	cwd := t.TempDir()
 	t.Chdir(cwd) // 无项目级 .env
 	t.Setenv("LITKIT_ENV_FILE", "")
@@ -359,6 +367,7 @@ func TestLoad_recentYearsAndSearchModeFromEnv(t *testing.T) {
 }
 
 func TestLoad_readsEnvFile(t *testing.T) {
+	unsetEnv(t, "LITKIT_LANG", "LITKIT_HTTP_TIMEOUT_MS")
 	dir := t.TempDir()
 	p := writeEnv(t, dir, "LITKIT_LANG=en\nLITKIT_HTTP_TIMEOUT_MS=8000\n")
 	t.Setenv("LITKIT_ENV_FILE", p)

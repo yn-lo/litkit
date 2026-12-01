@@ -122,37 +122,25 @@ func fixR32(line string, _ *ManuscriptSpec) (string, bool) {
 	return string(runes), changed
 }
 
-// fixR21 P 值格式（R2.1）：大写、前导零、小数位、P<0.001。
-// 大于类比较（>/>=/≥）保留原语义：小值边界有独立统计含义（如 P>0.0001），
-// 不得折叠为 P<0.001，也不重排小数位（避免产出 P>0.000 的荒谬形式）。
+// fixR21 P 值格式（R2.1）：大写、前导零与最少小数位。
+// 比较运算符和实际数值必须原样保留：不把 =/<=/≤ 折叠为 <，也不四舍五入。
+// 大于类比较（>/>=/≥）的小数位沿用作者表达，避免把有意义的边界改写。
 func fixR21(line string, spec *ManuscriptSpec) (string, bool) {
 	changed := false
 	decimals := spec.PValueDecimals()
 	out := pValueRe.ReplaceAllStringFunc(line, func(m string) string {
 		sub := pValueRe.FindStringSubmatch(m)
 		op, num := sub[2], sub[3]
-		if strings.Contains(op, ">") || strings.Contains(op, "≥") {
-			// 大于类：仅规范大写与前导零，保留原小数位与语义
-			n := num
-			if strings.HasPrefix(n, ".") {
-				n = "0" + n
-			}
-			fixed := "P" + op + n
-			if fixed != m {
-				changed = true
-			}
-			return fixed
-		}
 		if strings.HasPrefix(num, ".") {
 			num = "0" + num
 		}
-		val, _ := strconv.ParseFloat(num, 64)
-		var fixed string
-		if val < pThreshold001 {
-			fixed = "P<0.001"
-		} else {
-			fixed = "P" + op + strconv.FormatFloat(val, 'f', decimals, 64)
+		if !strings.Contains(op, ">") && !strings.Contains(op, "≥") {
+			// p_decimals 是最少位数，只补零；截断或四舍五入都会改变实际数值。
+			if got := len(num) - strings.Index(num, ".") - 1; got < decimals {
+				num += strings.Repeat("0", decimals-got)
+			}
 		}
+		fixed := "P" + op + num
 		if fixed != m {
 			changed = true
 		}
@@ -359,6 +347,22 @@ func maskInlineMarkdown(line string) (string, []string) {
 	}
 	b.WriteString(line[pos:])
 	return b.String(), restore
+}
+
+// markdownTextForCheck 用与修复相同的保护范围生成校验文本；受保护内容替换为空白，
+// 避免校验把 inline code、URL、HTML 或链接目标中的格式误报为可修违规。
+func markdownTextForCheck(body []string) []string {
+	masked, restore := maskInlineMarkdown(strings.Join(body, "\n"))
+	for i := 0; i < len(restore); i += 2 {
+		masked = strings.ReplaceAll(masked, restore[i], " ")
+	}
+	lines := strings.Split(masked, "\n")
+	for i, ln := range lines {
+		if linkDefinitionRe.MatchString(ln) {
+			lines[i] = ""
+		}
+	}
+	return lines
 }
 
 // ApplyFixes 对内容逐行应用给定规则的 Fix（按传入顺序），返回修正内容与统计。

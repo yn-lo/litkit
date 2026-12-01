@@ -50,7 +50,9 @@ func bibEntryType(p model.Paper) string {
 // bibKey 生成 BibTeX 引用键：优先 CiteKey；否则 首作者姓+年；再回落 title 首词+年。
 func bibKey(p model.Paper) string {
 	if k := strings.TrimSpace(p.CiteKey); k != "" {
-		return sanitizeBib(k)
+		if key := sanitizeBib(k); key != "" {
+			return key
+		}
 	}
 	var first string
 	if len(p.Authors) > 0 {
@@ -69,7 +71,10 @@ func bibKey(p model.Paper) string {
 			first = sanitizeBib(strings.ToLower(words[0]))
 		}
 	}
-	return sanitizeBib(first) + year
+	if key := sanitizeBib(first) + year; key != "" {
+		return key
+	}
+	return "ref"
 }
 
 // sanitizeBib 清理 BibTeX 键/字段中的非法字符。
@@ -128,11 +133,16 @@ func escapeBibText(s string) string {
 // FormatBibTeX 渲染单条 BibTeX 条目（FR-REF-05）。
 // 仅输出非空字段；作者格式 "Family, Given and Family, Given"。
 func FormatBibTeX(p model.Paper) string {
+	return formatBibTeX(p, bibKey(p))
+}
+
+// formatBibTeX 使用调用方确定的键渲染单条 BibTeX 条目。
+func formatBibTeX(p model.Paper, key string) string {
 	var b strings.Builder
 	b.WriteString("@")
 	b.WriteString(bibEntryType(p))
 	b.WriteString("{")
-	b.WriteString(bibKey(p))
+	b.WriteString(key)
 	b.WriteString(",\n")
 	writeBibField(&b, "author", escapeBibText(bibAuthors(p.Authors)))
 	writeBibField(&b, "title", escapeBibText(p.Title))
@@ -155,14 +165,21 @@ func FormatBibTeX(p model.Paper) string {
 	return b.String()
 }
 
-// BibTeXFromPapers 批量渲染 BibTeX 条目（换行分隔）。
+// BibTeXFromPapers 批量渲染 BibTeX 条目（换行分隔），键冲突时追加确定性序号。
 func BibTeXFromPapers(ps []model.Paper) string {
 	var b strings.Builder
+	used := make(map[string]bool, len(ps))
 	for i, p := range ps {
+		base := bibKey(p)
+		key := base
+		for n := 2; used[strings.ToLower(key)]; n++ {
+			key = base + "_" + strconv.Itoa(n)
+		}
+		used[strings.ToLower(key)] = true
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString(FormatBibTeX(p))
+		b.WriteString(formatBibTeX(p, key))
 	}
 	return b.String()
 }

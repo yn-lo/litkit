@@ -171,11 +171,19 @@ const maxRetryAfter = 30 * time.Second
 // retryWait 计算本次重试等待时长（优先 Retry-After，受 maxRetryAfter 约束）。
 func (c *Client) retryWait(resp *http.Response, attempt int) time.Duration {
 	wait := c.backoffDuration(attempt)
-	if ra := resp.Header.Get("Retry-After"); ra != "" {
+	if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 		if secs, perr := strconv.Atoi(ra); perr == nil && secs > 0 {
-			wait = time.Duration(secs) * time.Second
-			if wait > maxRetryAfter {
+			if secs > int(maxRetryAfter/time.Second) {
 				wait = maxRetryAfter
+			} else {
+				wait = time.Duration(secs) * time.Second
+			}
+		} else if when, perr := http.ParseTime(ra); perr == nil {
+			if delta := time.Until(when); delta > 0 {
+				wait = delta
+				if wait > maxRetryAfter {
+					wait = maxRetryAfter
+				}
 			}
 		}
 	}

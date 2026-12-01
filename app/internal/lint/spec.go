@@ -6,6 +6,7 @@ package lint
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strings"
 
@@ -62,8 +63,8 @@ type ManuscriptSpec struct {
 	// RepeatMinLen R4.10 重复句段检测最小长度：正文连续字串 ≥ 该值且出现 ≥2 次判潜在冗余。
 	// 0/缺省=10。调小（如 5）扫描更激进，术语反复出现会多报；调大减少干扰。
 	RepeatMinLen int `yaml:"repeat_min_len"`
-	// PDecimals R2.1 P 值保留小数位：P≥0.001 统一保留该位数（不按区间分档）；
-	// P<0.001 固定写为 "P<0.001"。0/缺省=3，合法范围 1~4。
+	// PDecimals R2.1 P 值最少小数位：只补零，不截断或四舍五入实际数值；
+	// 比较运算符始终保持原样。0/缺省=3，合法范围 1~4。
 	PDecimals int `yaml:"p_decimals"`
 	// SkipRules 永久跳过的规则 ID（等效每次 verify --skip），空=全部启用。
 	SkipRules []string `yaml:"skip_rules"`
@@ -251,8 +252,15 @@ func (s *ManuscriptSpec) validateCitation() error {
 	if s.Citation.MaxAgeYears < 0 {
 		return fmt.Errorf("citation.max_age_years 必须 >= 0（0=默认 10），got %d", s.Citation.MaxAgeYears)
 	}
-	if s.Citation.SelfCitationMaxRatio < 0 {
-		return fmt.Errorf("citation.self_citation_max_ratio 必须 >= 0（0=默认 0.15），got %v", s.Citation.SelfCitationMaxRatio)
+	if s.Citation.WarnAgeYears < 0 {
+		return fmt.Errorf("citation.warn_age_years 必须 >= 0（0=默认 5），got %d", s.Citation.WarnAgeYears)
+	}
+	if s.Citation.WarnAge() > s.Citation.MaxAge() {
+		return fmt.Errorf("citation.warn_age_years 必须 <= max_age_years，got %d > %d", s.Citation.WarnAge(), s.Citation.MaxAge())
+	}
+	ratio := s.Citation.SelfCitationMaxRatio
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 || ratio > 1 {
+		return fmt.Errorf("citation.self_citation_max_ratio 必须为 0(=默认 0.15) 或 [0,1]，got %v", ratio)
 	}
 	if s.RepeatMinLen < 0 {
 		return fmt.Errorf("repeat_min_len 必须 >= 0（0=默认 10），got %d", s.RepeatMinLen)
