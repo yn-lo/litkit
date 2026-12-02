@@ -53,6 +53,8 @@ Name: "addtopath"; Description: "将 litkit 加入 PATH（当前用户）"; Grou
 
 [Files]
 Source: "{#SourceDir}\litkit-{#AppArch}.exe"; DestDir: "{app}"; DestName: "litkit.exe"; Flags: ignoreversion
+; 新手使用说明（仓库根目录，随安装包分发，安装后与 litkit.exe 同目录）
+Source: "..\..\QUICKSTART.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
 ; {olddata} 追加到已有 PATH；NeedsAddPath 避免重复

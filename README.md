@@ -108,6 +108,7 @@ litkit verify chapter1.md --report citation-refs       # 6d. 引用相关性 LLM
 ## 接口与文档
 
 - **CLI**：所有命令输出 JSON（`--full` 输出完整元数据）；`litkit --help` 自描述。
+- 新手上路：[`QUICKSTART.txt`](QUICKSTART.txt)（纯文本，逐步骤讲解，随安装包与发布归档分发）。
 - 完整接口契约（CLI / 数据模型）见 [`.harness/specs/reference/api.md`](.harness/specs/reference/api.md)。
 
 | 文档                       | 位置                                                                              |

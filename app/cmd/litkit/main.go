@@ -97,7 +97,8 @@ func newRootCmd(d *deps) *cobra.Command {
   LITKIT_PROXY_URL   显式代理（http/https/socks5，如 http://127.0.0.1:7890）；
                       设置后全部外呼（检索源/元数据/全文/LLM 评分）统一走代理。
                       网络受限环境（检索报 TLS handshake timeout 等）必配。
-  其余配置项见 README「环境变量」一节与 .env.example。`,
+  其余配置项见 README「环境变量」一节与 .env.example。
+  新手入门：QUICKSTART.txt（随安装包分发，或在仓库根目录）。`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       buildinfo.Version,

@@ -35,6 +35,7 @@ archives:
     # 随归档分发许可证与第三方声明（citeproc-js 为 CPAL/AGPL，CSL 为 CC BY-SA）。
     files:
       - ../LICENSE
+      - ../QUICKSTART.txt
       - internal/csl/assets/NOTICE.md
       - internal/csl/assets/CITEPROC-LICENSE.txt
   # 裸二进制直传：不打包归档，直接上传 litkit / litkit.exe 到 Release

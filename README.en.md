@@ -99,6 +99,8 @@ cd app && go build -o litkit ./cmd/litkit
 
 ## Quick Start
 
+> First time here? `QUICKSTART.txt` (Chinese, plain text) is a step-by-step guide for beginners; it ships with the installer and release archives.
+
 ```powershell
 # Run in the project root
 litkit init                                            # 1. Interactive wizard (work dir / type / language / journal); creates project .env + .litkit/

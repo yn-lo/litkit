@@ -1,0 +1,165 @@
+litkit 新手使用说明（纯文本版）
+================================================================
+
+litkit 是一个命令行工具，帮你做四件事：
+  1) 在网上检索学术文献，存进本地文献库
+  2) 按期刊格式生成参考文献（GB/T 7714-2025 / APA / IEEE）
+  3) 把手稿里的引用占位符替换成正式的方括号编号或作者-年份
+  4) 检查文稿格式问题（标点、结构、字数、引用等），能自动修的自动修
+
+不需要注册账号，不需要 API 密钥也能用。所有命令都在终端里输入。
+
+本说明只讲最常用的操作。想查全部参数，随时输入：
+  litkit --help
+  litkit <命令> --help        例如：litkit search --help
+
+
+一、准备工作（只做一次）
+----------------------------------------------------------------
+
+1. 打开终端：按 Win 键，输入 PowerShell，回车。
+
+2. 确认工具已安装：
+     litkit --version
+
+   如果提示“无法识别 litkit”，说明没装好或没进 PATH：
+   - 用安装包装一遍（会自动加入 PATH），然后重新打开终端
+   - 或者把下载的 litkit.exe 放到某个文件夹，用完整路径运行，例如：
+       D:\litkit\litkit.exe --version
+
+3. 新建一个项目文件夹（一篇论文一个文件夹），进入它：
+     mkdir D:\我的论文
+     cd D:\我的论文
+
+4. 初始化项目（第一次进这个文件夹时做一次）：
+     litkit init
+
+   它会问你几个问题（论文类型、语言、目标期刊），一路回车选择默认值也可以。
+   完成后会生成：
+     .env                    项目配置（可留空，默认就能用）
+     .litkit\                本地文献库、写作规范、AI 使用说明
+     .agents\skills\         给 AI 助手看的写作技能说明（不用管）
+
+   常用论文类型：
+     review        综述
+     empirical     实证研究（四段式：方法/结果/讨论）
+     qualitative   质性研究
+     book          书籍专著
+     proposal      课题申请书 / 标书
+
+
+二、五步上手
+----------------------------------------------------------------
+
+第 1 步：检索文献（结果会自动存进本地文献库）
+  litkit search "nurse burnout intervention" -n 3
+
+  - 关键词尽量用英文，文献更多、命中更准
+  - -n 3 表示每个来源取 3 条，先少取几条试水
+  - 结果是一段 JSON，每条里有一个 citeKey（3~5 位字母），
+    例如 "citeKey": "KqT" —— 后面写稿、取全文都用它
+
+第 2 步：看某篇文献的完整信息（含摘要）
+  litkit lib get KqT
+
+第 3 步：写稿
+  用任何文本编辑器新建 manuscript\chapter1.md（先手建 manuscript 文件夹），
+  正文里要引用哪篇文献，就写它的 citeKey：
+
+     ... 研究表明护理人员职业倦怠与排班强度相关 [@KqT] 。
+
+  注意：手稿里只写正文，不要写摘要、关键词和参考文献列表。
+
+第 4 步：生成正式引用（投稿版）
+  litkit manuscript manuscript\chapter1.md --lang zh
+
+  默认用 GB/T 7714-2025；换样式加 -s：
+     -s apa          APA
+     -s ieee         IEEE
+     -s gb7714-2025  GB/T 7714-2025（默认）
+  需要 Word 文件时加 --docx（要求电脑装有 Pandoc）。
+
+  产物在 outputs\ 里，文件名带时间戳，不会覆盖上一版。
+
+第 5 步：格式检查与自动修正
+  litkit verify manuscript\chapter1.md --type empirical --lang zh --mode draft
+  litkit fix manuscript\chapter1.md
+  litkit verify manuscript\chapter1.md --type empirical --lang zh --mode draft
+
+  先 verify 看问题 -> 用 fix 自动修能修的 -> 再 verify 确认。
+  不要对着报告逐行手改标点，fix 能处理大部分格式问题。
+  --type 和 --lang 如果已在 init 时选过，可以省略。
+
+
+三、其他常用命令
+----------------------------------------------------------------
+
+  litkit sources                 看看有哪些检索来源可用
+  litkit lib list                列出文献库里已存的文献
+  litkit lib search 关键词       在本地文献库里搜
+  litkit lib add --doi 10.xxxx/xxxx    按 DOI 反查并入库（网上检索没搜到的文献）
+  litkit lib stats               文献库统计
+  litkit fetch KqT               取回某篇论文的 PDF 和全文（可选，通常用摘要就够）
+  litkit rules                   列出全部检查规则和编号
+  litkit styles list             查看可用的引用样式
+
+
+四、文件都在哪里
+----------------------------------------------------------------
+
+  .litkit\litkit.db              本地文献库（不要手动改，不要删）
+  .litkit\<类型-语言>\manuscript-spec.yaml   字数、引用数、章节等写作要求
+  outputs\                       排版与检查报告的输出目录
+  downloads\                     取回的 PDF
+  .env                           项目配置（代理、可选密钥等）
+
+  换一篇新论文：新建文件夹，再执行 litkit init 即可，各项目互不影响。
+
+
+五、常见问题
+----------------------------------------------------------------
+
+问：检索一直失败或超时？
+答：多半是网络问题。打开项目里的 .env，加一行代理（示例是常见本地代理端口）：
+      LITKIT_PROXY_URL=http://127.0.0.1:7890
+    保存后重试。
+
+问：搜不到我要的中文文献？
+答：中文文献用这两个来源，关键词也用中文：
+      litkit search "职业倦怠 护士" -s crossref,doaj
+
+问：结果太少？
+答：放宽时间范围或扩大检索范围：
+      litkit search "关键词" --years 10
+      litkit search "关键词" --mode full
+
+问：只想看看有哪些文献，不想存进库？
+答：加 --no-store：
+      litkit search "关键词" --no-store
+
+问：JSON 输出看不懂？
+答：用 litkit lib get <citeKey> 看单篇完整信息；
+    或用 litkit --help / litkit <命令> --help 查参数。
+
+问：需要配置 API 密钥吗？
+答：不需要。检索、引用、排版、格式检查都不需要密钥。
+    只有可选的“引用相关性 LLM 评分”功能需要，密钥只写在项目 .env 里，不要写进其他文件。
+
+问：fix 会不会改坏我的稿子？
+答：只会改确定性格式问题（全角半角、直引号、P 值写法、标题标点等），
+    并且是原地覆盖。重要稿件建议先备份，或先用 git 管理稿子。
+
+问：用了 AI 助手写稿，它该看什么说明？
+答：项目里的 .litkit\AGENTS.md 就是给 AI 看的操作地图，
+    写作硬性规定在同目录的 manuscript-spec.yaml 顶部注释里。
+
+
+六、更多帮助
+----------------------------------------------------------------
+
+  litkit --help                 全部命令
+  litkit <命令> --help          单个命令的全部参数
+  README.md                     完整功能与环境变量说明
+  仓库 .harness\specs\           需求、接口、规则等详细设计文档（进阶）
+
+提示：命令参数里的 <> 表示要替换成你自己的内容，不要连尖括号一起输入。
