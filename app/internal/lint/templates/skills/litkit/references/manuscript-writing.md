@@ -13,6 +13,7 @@
 
 - **校对版**（核对引用指向与编号）：`litkit manuscript draft.md --preview` → `{base}_{ts}.preview.md`，自描述标记 + 核对清单，不投稿
 - **投稿版**（投稿/送审）：`litkit manuscript draft.md [-s <样式>] [--docx]` → `{base}_{ts}.md` + `.bib` + `.ris`（+ `.docx`）；前置 `litkit verify --mode final` 全过
+- 投稿版同批生成 `{base}_{ts}.restore.json`；草稿丢失时 `litkit restore {base}_{ts}.md` 可逐字节还原正文（投稿版被改动则拒绝）
 
 ## 撰写工作流
 

@@ -12,7 +12,11 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -44,7 +48,27 @@ type ManuscriptResult struct {
 	Papers       []model.Paper     // 按首次出现顺序、去重后的论文（第 i 篇引用编号 = i+1）
 	Unresolved   []string          // 未解析 token（原文出现顺序、去重）
 	Bibliography []string          // 文末参考文献条目（已按样式渲染）
+	Restore      *RestoreMap       // 投稿版 → 草稿的还原映射（FormatManuscript 生成）
 }
+
+// RestoreMap 投稿版还原映射：记录渲染后正文的引用位置与原文占位符。
+// 随投稿版一起落盘（{base}_{ts}.restore.json），供 `litkit restore` 精确还原草稿。
+type RestoreMap struct {
+	Version         int           `json:"version"`
+	FormattedSHA256 string        `json:"formattedSha256"` // 投稿版 md 全文 SHA256，防止映射与正文错配
+	BodyBytes       int           `json:"bodyBytes"`       // 正文字节数（不含文末参考文献）
+	Spans           []RestoreSpan `json:"spans"`
+}
+
+// RestoreSpan 一处渲染后引用（簇）在正文中的字节区间及原始占位符。
+type RestoreSpan struct {
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+	Raw   string `json:"raw"` // 原文占位符（如 [@Kxq] 或 [@Kxq,Abc]）
+}
+
+// RestoreMapVersion 当前还原映射格式版本。
+const RestoreMapVersion = 1
 
 // ResolvedItem 一个占位符的解析结果。
 type ResolvedItem struct {
@@ -154,6 +178,7 @@ func FormatManuscript(res *ResolvedManuscript, style *csl.Style) (*ManuscriptRes
 		Papers:      res.Papers,
 		Unresolved:  res.Unresolved,
 	}
+	spans := make([]RestoreSpan, 0, len(res.Items))
 	var b strings.Builder
 	pos := 0
 	for i := 0; i < len(res.Items); {
@@ -183,7 +208,13 @@ func FormatManuscript(res *ResolvedManuscript, style *csl.Style) (*ManuscriptRes
 		if err != nil {
 			return nil, err
 		}
+		start := b.Len()
 		b.WriteString(mark)
+		spans = append(spans, RestoreSpan{
+			Start: start,
+			End:   b.Len(),
+			Raw:   res.Source[group[0].Start:group[len(group)-1].End],
+		})
 		for _, g := range group {
 			out.CitationMap[g.Token] = mark
 		}
@@ -192,6 +223,7 @@ func FormatManuscript(res *ResolvedManuscript, style *csl.Style) (*ManuscriptRes
 	}
 	b.WriteString(res.Source[pos:])
 	out.Text = b.String()
+	out.Restore = &RestoreMap{Version: RestoreMapVersion, BodyBytes: b.Len(), Spans: spans}
 	out.Bibliography, err = renderer.Bibliography()
 	if err != nil {
 		return nil, err
@@ -530,6 +562,7 @@ const (
 	ManuscriptFormatted = "formatted.md" // 正文 + 文末参考文献列表
 	ManuscriptBib       = "refs.bib"
 	ManuscriptRIS       = "refs.ris"
+	ManuscriptRestore   = "restore.json" // 投稿版 → 草稿的还原映射
 	manuscriptFilePerm  = 0o600
 )
 
@@ -556,24 +589,76 @@ func formattedContent(res *ManuscriptResult, heading string) string {
 	return res.Text + "\n\n# " + heading + "\n\n" + strings.Join(res.Bibliography, "\n\n")
 }
 
-// WriteManuscriptOutputs 落盘 {base}_{ts}.md（正文+文末引用列表）/ {base}_{ts}.bib / {base}_{ts}.ris。
+// RestoreDraft 用还原映射把投稿版正文还原为草稿正文（丢弃文末参考文献）。
 //
-// 返回 逻辑名 → 绝对路径 映射（ManuscriptFormatted/ManuscriptBib/ManuscriptRIS）；
+// 校验投稿版 SHA256，确保映射与正文来自同一次生成；内容被改动过则拒绝还原，
+// 避免按失效的字节偏移改错位置。正文之外的参考文献列表不在还原范围内。
+func RestoreDraft(formatted []byte, m *RestoreMap) ([]byte, error) {
+	if m == nil {
+		return nil, fmt.Errorf("restore: 缺少还原映射")
+	}
+	if m.Version != RestoreMapVersion {
+		return nil, fmt.Errorf("restore: 映射版本 %d 不受支持（当前 %d）", m.Version, RestoreMapVersion)
+	}
+	if !strings.EqualFold(sha256Hex(string(formatted)), m.FormattedSHA256) {
+		return nil, fmt.Errorf("restore: 投稿版内容已变化（SHA256 不匹配），无法精确还原；请用草稿重新生成投稿版")
+	}
+	if m.BodyBytes < 0 || m.BodyBytes > len(formatted) {
+		return nil, fmt.Errorf("restore: 映射的正文长度 %d 超出投稿版大小 %d", m.BodyBytes, len(formatted))
+	}
+	body := formatted[:m.BodyBytes]
+	var out bytes.Buffer
+	last := 0
+	for _, s := range m.Spans {
+		if s.Start < last || s.End < s.Start || s.End > len(body) {
+			return nil, fmt.Errorf("restore: 映射区间非法 [%d,%d)", s.Start, s.End)
+		}
+		out.Write(body[last:s.Start])
+		out.WriteString(s.Raw)
+		last = s.End
+	}
+	out.Write(body[last:])
+	return out.Bytes(), nil
+}
+
+// sha256Hex 返回字符串内容的 SHA256 十六进制摘要。
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+// WriteManuscriptOutputs 落盘 {base}_{ts}.md（正文+文末引用列表）/ {base}_{ts}.bib / {base}_{ts}.ris
+// / {base}_{ts}.restore.json（投稿版还原映射）。
+//
+// 返回 逻辑名 → 绝对路径 映射（ManuscriptFormatted/ManuscriptBib/ManuscriptRIS/ManuscriptRestore）；
 // 不含 docx（由调用方按需经 PandocToDocx 转换）。
 func WriteManuscriptOutputs(outDir, base, ts string, res *ManuscriptResult, heading string) (map[string]string, error) {
+	content := formattedContent(res, heading)
 	outputs := []manuscriptOutput{
-		{name: base + "_" + ts + ".md", data: []byte(formattedContent(res, heading))},
+		{name: base + "_" + ts + ".md", data: []byte(content)},
 		{name: base + "_" + ts + ".bib", data: []byte(BibTeXFromPapers(res.Papers))},
 		{name: base + "_" + ts + ".ris", data: []byte(RISFromPapers(res.Papers))},
+	}
+	files := map[string]string{
+		ManuscriptFormatted: filepath.Join(outDir, outputs[0].name),
+		ManuscriptBib:       filepath.Join(outDir, outputs[1].name),
+		ManuscriptRIS:       filepath.Join(outDir, outputs[2].name),
+	}
+	if res.Restore != nil {
+		// 映射与正文同批写入：哈希锚定正文，restore 时据此拒绝已改动的投稿版。
+		m := *res.Restore
+		m.FormattedSHA256 = sha256Hex(content)
+		data, err := json.MarshalIndent(m, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("manuscript: 生成还原映射: %w", err)
+		}
+		outputs = append(outputs, manuscriptOutput{name: base + "_" + ts + ".restore.json", data: append(data, '\n')})
+		files[ManuscriptRestore] = filepath.Join(outDir, outputs[len(outputs)-1].name)
 	}
 	if err := writeOutputFiles(outDir, outputs); err != nil {
 		return nil, err
 	}
-	return map[string]string{
-		ManuscriptFormatted: filepath.Join(outDir, outputs[0].name),
-		ManuscriptBib:       filepath.Join(outDir, outputs[1].name),
-		ManuscriptRIS:       filepath.Join(outDir, outputs[2].name),
-	}, nil
+	return files, nil
 }
 
 // WritePreviewOutput 额外写出 preview 版本 md（{base}_{ts}.preview.md）。

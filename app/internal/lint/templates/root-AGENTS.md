@@ -75,6 +75,7 @@
 
 - 回复中必须说明本次生成的是哪一版。
 - 产物默认落 `outputs/`（`WORK_DIR/outputs`），文件名带毫秒时间戳，不覆盖上一版。
+- 投稿版同批生成 `{base}_{ts}.restore.json`（草稿还原映射）；草稿丢失时用 `litkit restore {base}_{ts}.md` 还原正文（要求投稿版未被改动）。
 
 ## 撰写工作流（AI 必读）
 

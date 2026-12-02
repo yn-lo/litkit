@@ -118,6 +118,7 @@ func newRootCmd(d *deps) *cobra.Command {
 		newMetadataCmd(d.fetcher),
 		newFetchCmd(d),
 		newManuscriptCmd(d),
+		newRestoreCmd(),
 		newExportCmd(d),
 		newStylesCmd(d.cfg),
 		newLibraryCmd(d),

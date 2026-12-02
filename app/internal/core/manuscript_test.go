@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -541,5 +542,65 @@ func TestEnvWithoutLitkit_caseInsensitive(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Errorf("应只保留非 litkit 变量，got %v", got)
+	}
+}
+
+// 投稿版 + 映射文件应能逐字节还原草稿正文（含引用簇与重复引用）。
+func TestWriteManuscriptOutputs_RestoreRoundTrip(t *testing.T) {
+	store := newFakeStore()
+	store.papers["a1"] = pOne
+	store.papers["a2"] = pTwo
+	src := "前文 [@a1,a2] 与 [@a1] 后文。"
+	resolved, err := ResolveManuscript(context.Background(), store, nil, src)
+	if err != nil {
+		t.Fatalf("ResolveManuscript err = %v", err)
+	}
+	res, err := FormatManuscript(resolved, mustStyle(t, "zh", "gb7714-2025"))
+	if err != nil {
+		t.Fatalf("FormatManuscript err = %v", err)
+	}
+	files, err := WriteManuscriptOutputs(t.TempDir(), "draft", "20261202_120000", res, "参考文献")
+	if err != nil {
+		t.Fatalf("WriteManuscriptOutputs err = %v", err)
+	}
+	formatted, err := os.ReadFile(files[ManuscriptFormatted])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapData, err := os.ReadFile(files[ManuscriptRestore])
+	if err != nil {
+		t.Fatalf("应生成还原映射：%v", err)
+	}
+	var m RestoreMap
+	if err := json.Unmarshal(mapData, &m); err != nil {
+		t.Fatalf("映射 JSON 解析失败：%v", err)
+	}
+	draft, err := RestoreDraft(formatted, &m)
+	if err != nil {
+		t.Fatalf("RestoreDraft err = %v", err)
+	}
+	if string(draft) != src {
+		t.Fatalf("还原草稿 = %q，期望 %q", string(draft), src)
+	}
+}
+
+// 投稿版被改动后，映射的字节偏移失效，必须拒绝还原而不是改错位置。
+func TestRestoreDraft_RejectsChangedFormatted(t *testing.T) {
+	formatted := "前文 [1] 后文。\n\n# 参考文献\n\n[1] 某文献。"
+	m := &RestoreMap{
+		Version:   RestoreMapVersion,
+		BodyBytes: len("前文 [1] 后文。"),
+		Spans:     []RestoreSpan{{Start: len("前文 "), End: len("前文 [1]"), Raw: "[@a1]"}},
+	}
+	m.FormattedSHA256 = sha256Hex(formatted)
+	got, err := RestoreDraft([]byte(formatted), m)
+	if err != nil {
+		t.Fatalf("未改动时应还原成功：%v", err)
+	}
+	if string(got) != "前文 [@a1] 后文。" {
+		t.Fatalf("还原结果 = %q", string(got))
+	}
+	if _, err := RestoreDraft([]byte(formatted+"x"), m); err == nil {
+		t.Fatal("投稿版改动后应拒绝还原")
 	}
 }

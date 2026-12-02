@@ -119,9 +119,21 @@ litkit manuscript <draft.md> [--lang zh|en] [-s style] [--preview] [--docx] [-o 
 | `--docx` | 生成 Word（需 Pandoc） | 关 |
 | `-o, --output-dir` | 输出目录（默认 WORK_DIR/outputs） | WORK_DIR/outputs |
 
-产物：`{base}_{ts}.md`（正文 + 文末参考文献列表）+ `{base}_{ts}.bib` + `{base}_{ts}.ris` +（可选）`{base}_{ts}.docx`；`--preview` 时额外产出 `{base}_{ts}.preview.md`。`ts` 为时间戳（精确到毫秒，统一格式 `20060102_150405_000`），`base` 为输入文件名去除扩展名。所有产物共用一个时间戳。
+产物：`{base}_{ts}.md`（正文 + 文末参考文献列表）+ `{base}_{ts}.bib` + `{base}_{ts}.ris` + `{base}_{ts}.restore.json`（草稿还原映射）+（可选）`{base}_{ts}.docx`；`--preview` 时额外产出 `{base}_{ts}.preview.md`。`ts` 为时间戳（精确到毫秒，统一格式 `20060102_150405_000`），`base` 为输入文件名去除扩展名。所有产物共用一个时间戳。
 
 正式引用样式统一由 CSL 引擎渲染（内置样式经 `go:embed` 随二进制分发）。裸句柄支持单引 `[@AAA]` 和组合 `[@AAA,BBB]`；相邻引用作为一个引用簇交给 CSL 排序/合并（GB/T 如 `[1-3]`，APA 如 `(A, 2020; B, 2021)`）。带前缀的 `[@title:...]` 等标识符中的逗号保留原义。行内代码、围栏代码与缩进代码区域保持字面量，不解析其中的占位符；同一 token 在一次解析中只反查一次。多文件产物采用暂存后提交，写入失败时保留已有产物并清理临时文件。
+
+```
+litkit restore <formatted.md> [--map PATH] [-o PATH]
+```
+
+| 参数 | 说明 | 默认 |
+|---|---|---|
+| `--map` | 还原映射路径（由 `litkit manuscript` 同批生成） | 与投稿版同名 `.restore.json` |
+| `-o, --output` | 草稿输出路径（已存在时拒绝覆盖） | `<输入名>.draft.md` |
+
+> 用投稿版同批的 `.restore.json` 把渲染后的 `[1]` / `(Author, Year)` 原位换回 `[@citeKey]` 等原始占位符，并丢弃文末参考文献列表，逐字节还原草稿正文。
+> 映射按投稿版 SHA256 锚定：`formatted.md` 被改动过则拒绝还原。旧版本生成、缺少映射文件的投稿版无法精确还原，需用草稿重新生成。输出 JSON：`{draft, map, citations}`。
 
 ```
 litkit styles list

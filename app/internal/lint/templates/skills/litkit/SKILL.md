@@ -102,6 +102,7 @@ litkit manuscript draft.md --lang zh -s gb7714-2025 [--docx]
 ```
 
 - 校对版产物 `{base}_{ts}.preview.md`；投稿版产物 `{base}_{ts}.md` + `.bib` + `.ris`（`--docx` 另出 `.docx`，需 Pandoc）；BibTeX 键冲突时自动追加确定性后缀
+- 投稿版同批生成 `{base}_{ts}.restore.json`；草稿丢失时用 `litkit restore {base}_{ts}.md` 还原正文（投稿版被改动则拒绝还原）
 - 投稿版前置 `litkit verify --mode final` 全过；回复中说明本次生成的是哪一版
 - `litkit styles list` 查看内置样式与 `WORK_DIR/styles/*.csl`；`litkit styles export apa` 导出自定义
 
