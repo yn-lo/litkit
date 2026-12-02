@@ -12,6 +12,7 @@
 | `.litkit/verifier_models.json` | LLM 引用评分模型清单（`api_key` 只走环境变量，禁止写入本文件） |
 | `.agents/skills/litkit/SKILL.md` | litkit 技能总入口；`references/literature-search.md`（检索）、`references/manuscript-writing.md`（撰写流程） |
 | `.agents/skills/academic-style/SKILL.md` | 语言风格方法论（论证、修辞、AI 痕迹） |
+| `.agents/skills/citation-audit/SKILL.md` | 逐句引证核实：断言清单、证据分级（A-D）、补引/改写、五道门禁 |
 | `.agents/skills/manuscript-format/SKILL.md` | 叙事格式骨架；`references/` 下按类型取 empirical / qualitative / review / book，图表见 figures-tables.md |
 
 ## 核心命令
@@ -103,7 +104,7 @@
 
 逐处检索会自动入库、累积弱相关文献，用 `-n 3` 控制条数以免污染文献库。
 方法论详见 `.agents/skills/academic-style/SKILL.md`；撰写流程细节见 `.agents/skills/litkit/references/manuscript-writing.md`；
-章节骨架与图表规范见 `.agents/skills/manuscript-format/SKILL.md`。
+章节骨架与图表规范见 `.agents/skills/manuscript-format/SKILL.md`；逐句补引与证据核验见 `.agents/skills/citation-audit/SKILL.md`。
 
 ## 重要规则（AI 必读）
 

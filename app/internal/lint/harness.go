@@ -20,6 +20,7 @@ import (
 //go:embed templates/skills/litkit/references/manuscript-writing.md
 //go:embed templates/skills/academic-style/SKILL.md
 //go:embed templates/skills/manuscript-format/SKILL.md
+//go:embed templates/skills/citation-audit/SKILL.md
 //go:embed templates/skills/manuscript-format/references/empirical.md
 //go:embed templates/skills/manuscript-format/references/qualitative.md
 //go:embed templates/skills/manuscript-format/references/figures-tables.md
@@ -63,6 +64,7 @@ var skillFiles = []tmplFile{
 	{"litkit/references/literature-search.md", "templates/skills/litkit/references/literature-search.md"},
 	{"litkit/references/manuscript-writing.md", "templates/skills/litkit/references/manuscript-writing.md"},
 	{"academic-style/SKILL.md", "templates/skills/academic-style/SKILL.md"},
+	{"citation-audit/SKILL.md", "templates/skills/citation-audit/SKILL.md"},
 	{"manuscript-format/SKILL.md", "templates/skills/manuscript-format/SKILL.md"},
 	{"manuscript-format/references/empirical.md", "templates/skills/manuscript-format/references/empirical.md"},
 	{"manuscript-format/references/qualitative.md", "templates/skills/manuscript-format/references/qualitative.md"},

@@ -97,6 +97,7 @@ func TestInitWorkdir_createsFiles(t *testing.T) {
 		".agents/skills/litkit/references/literature-search.md",
 		".agents/skills/litkit/references/manuscript-writing.md",
 		".agents/skills/academic-style/SKILL.md",
+		".agents/skills/citation-audit/SKILL.md",
 		".agents/skills/manuscript-format/SKILL.md",
 		".agents/skills/manuscript-format/references/empirical.md",
 		".agents/skills/manuscript-format/references/qualitative.md",
@@ -112,7 +113,7 @@ func TestInitWorkdir_createsFiles(t *testing.T) {
 		t.Fatalf("read AGENTS.md: %v", err)
 	}
 	got := string(data)
-	for _, want := range []string{"文件索引", ".agents/skills", "litkit search", "--mode", "litkit verify", "--check", "ls .litkit/", "摘要默认不写", "proposal", "qualitative", "citation_mode", "默认草稿", ".preview.md"} {
+	for _, want := range []string{"文件索引", ".agents/skills", "citation-audit", "litkit search", "--mode", "litkit verify", "--check", "ls .litkit/", "摘要默认不写", "proposal", "qualitative", "citation_mode", "默认草稿", ".preview.md"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("AGENTS.md 应含 %q", want)
 		}
