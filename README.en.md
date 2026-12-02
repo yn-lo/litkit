@@ -53,11 +53,11 @@ All sources provide abstracts (FR-SEARCH-03). Known upstream limitations: Semant
 
 ## Environment Variables
 
-All configuration is read from the project-root `.env` (customizable via `LITKIT_ENV_FILE`; discovery order is `LITKIT_WORK_DIR/.env` > upward search from the current directory, with process environment variables taking precedence); **no API key is required**. litkit does not read a global `.env`: each project generates and maintains its own via `litkit init`:
+All configuration is read from the `.env` in the current directory (customizable via `LITKIT_ENV_FILE`; discovery order is `LITKIT_ENV_FILE` > `LITKIT_WORK_DIR/.env` > current directory `.env`, with process environment variables taking precedence; **no search through parent directories**); **no API key is required**. litkit does not read a global `.env`: each project generates and maintains its own via `litkit init`:
 
 | Variable                                             | Description                                                                           |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `LITKIT_WORK_DIR`                                  | Working directory (library and config are initialized here)                           |
+| `LITKIT_WORK_DIR`                                  | Working directory (defaults to the current directory; no parent inheritance)                           |
 | `LITKIT_ENV_FILE`                                  | Optional; explicit `.env` path                                                        |
 | `LITKIT_LANG`                                      | Default writing language (zh / en, default zh)                                        |
 | `LITKIT_HTTP_TIMEOUT_MS` / `LITKIT_HTTP_RETRIES` | Optional; per-request timeout (default 15000 ms) / retries on 429 and 5xx (default 2)  |

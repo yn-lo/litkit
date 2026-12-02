@@ -86,7 +86,7 @@ func DiscoverEnvFile() string {
 	return discoverProjectEnvFile()
 }
 
-// discoverProjectEnvFile 查找项目级 .env（不读取全局配置）。
+// discoverProjectEnvFile 查找项目级 .env（不读取全局配置，也不向父目录溯源）。
 func discoverProjectEnvFile() string {
 	// 1. LITKIT_ENV_FILE 显式指定
 	if p := os.Getenv("LITKIT_ENV_FILE"); p != "" {
@@ -100,23 +100,10 @@ func discoverProjectEnvFile() string {
 			return p
 		}
 	}
-	// 3. CWD/.env，并向项目根上溯
-	return discoverEnvFileFrom(getCwd())
-}
-
-// discoverEnvFileFrom 从指定目录起查找 .env，未命中时向父目录上溯。
-func discoverEnvFileFrom(start string) string {
-	dir := start
-	for {
-		p := filepath.Join(dir, ".env")
-		if fileExists(p) {
-			return p
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
+	// 3. 仅当前目录；工作区不跨目录继承
+	p := filepath.Join(getCwd(), ".env")
+	if fileExists(p) {
+		return p
 	}
 	return ""
 }
@@ -152,6 +139,12 @@ func loadFrom(projectFile string) (*Config, error) {
 		LLMTimeoutMS:          getenvInt("LITKIT_LLM_TIMEOUT_MS", DefaultLLMTimeoutMS),
 	}
 	cfg.normalize()
+	// 未显式配置工作目录时默认当前目录：工作区不向父级继承。
+	if cfg.WorkDir == "" {
+		if cwd, err := os.Getwd(); err == nil {
+			cfg.WorkDir = cwd
+		}
+	}
 	return cfg, nil
 }
 

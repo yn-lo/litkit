@@ -134,8 +134,9 @@ func TestDiscoverEnvFile_cwdEnv(t *testing.T) {
 	want := writeEnv(t, cwd, "LITKIT_LANG=en\n")
 	t.Setenv("LITKIT_ENV_FILE", "")
 	t.Setenv("LITKIT_WORK_DIR", "")
+	t.Chdir(cwd)
 
-	got := discoverEnvFileFrom(cwd)
+	got := DiscoverEnvFile()
 	if got != want {
 		t.Fatalf("CWD/.env 应命中：got %s want %s", got, want)
 	}
@@ -144,9 +145,27 @@ func TestDiscoverEnvFile_cwdEnv(t *testing.T) {
 func TestDiscoverEnvFile_notFound(t *testing.T) {
 	t.Setenv("LITKIT_ENV_FILE", "")
 	t.Setenv("LITKIT_WORK_DIR", "")
-	got := discoverEnvFileFrom(t.TempDir())
+	t.Chdir(t.TempDir())
+	got := DiscoverEnvFile()
 	if got != "" {
 		t.Fatalf("无 .env 时应返回空串，got %s", got)
+	}
+}
+
+// 父目录的 .env 不得被继承：工作区不跨目录生效。
+func TestDiscoverEnvFile_ignoresParentEnv(t *testing.T) {
+	root := t.TempDir()
+	writeEnv(t, root, "LITKIT_LANG=en\n")
+	sub := filepath.Join(root, "sub")
+	if err := os.MkdirAll(sub, 0o750); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	t.Setenv("LITKIT_ENV_FILE", "")
+	t.Setenv("LITKIT_WORK_DIR", "")
+	t.Chdir(sub)
+
+	if got := DiscoverEnvFile(); got != "" {
+		t.Fatalf("不应发现父目录 .env，got %s", got)
 	}
 }
 
@@ -228,9 +247,9 @@ func TestLoad_relativeWorkDirFromProcessEnvUsesCwd(t *testing.T) {
 	}
 }
 
-// TestLoad_relativeWorkDirFromDiscoveredEnvAnchorsToRoot
-// 在项目子目录执行时，向上发现的 .env 里的 "." 应指向项目根，而非当前子目录。
-func TestLoad_relativeWorkDirFromDiscoveredEnvAnchorsToRoot(t *testing.T) {
+// TestLoad_doesNotInheritParentEnv 子目录不继承父目录 .env：
+// 未显式配置时 WorkDir 固定为当前目录。
+func TestLoad_doesNotInheritParentEnv(t *testing.T) {
 	unsetEnv(t, "LITKIT_WORK_DIR")
 	root := t.TempDir()
 	writeEnv(t, root, "LITKIT_WORK_DIR=.\n")
@@ -245,8 +264,26 @@ func TestLoad_relativeWorkDirFromDiscoveredEnvAnchorsToRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.WorkDir != root {
-		t.Fatalf("子目录执行应锚定项目根：got %s want %s", cfg.WorkDir, root)
+	if cfg.WorkDir != sub {
+		t.Fatalf("子目录工作目录应为自身：got %s want %s", cfg.WorkDir, sub)
+	}
+	if cfg.EnvFile != "" {
+		t.Fatalf("不应加载父目录 .env，got %s", cfg.EnvFile)
+	}
+}
+
+// TestLoad_defaultsWorkDirToCwd 未配置工作目录时默认当前目录，不再视为错误。
+func TestLoad_defaultsWorkDirToCwd(t *testing.T) {
+	unsetEnv(t, "LITKIT_WORK_DIR", "LITKIT_ENV_FILE")
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.WorkDir != cwd {
+		t.Fatalf("WorkDir 应默认当前目录：got %s want %s", cfg.WorkDir, cwd)
 	}
 }
 

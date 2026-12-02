@@ -80,7 +80,7 @@ func newStylesExportCmd(cfg *config.Config) *cobra.Command {
 				outDir = userStylesDir(cfg)
 			}
 			if outDir == "" {
-				return &paramError{msg: "未设置 LITKIT_WORK_DIR：请用 --out 指定导出目录"}
+				return &paramError{msg: "无法确定工作目录：请用 --out 指定导出目录"}
 			}
 			path, err := csl.Export(args[0], outDir)
 			if err != nil {

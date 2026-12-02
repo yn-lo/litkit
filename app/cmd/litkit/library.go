@@ -36,7 +36,7 @@ func noStoreError() error {
 	if err != nil {
 		cwd = "<未知>"
 	}
-	return fmt.Errorf("本地文献库不可用：请确认已设置 LITKIT_WORK_DIR（可用 litkit init 初始化）（当前目录：%s；.env 自当前目录向上查找）", cwd)
+	return fmt.Errorf("本地文献库不可用：请确认当前目录可读，或用 LITKIT_WORK_DIR 指定工作目录（当前目录：%s；.env 只在当前目录查找）", cwd)
 }
 
 // newLibraryCmd 构造 `litkit lib` 子命令。

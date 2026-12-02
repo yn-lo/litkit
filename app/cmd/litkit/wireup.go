@@ -21,16 +21,13 @@ import (
 	"litkit/internal/util/httpclient"
 )
 
-// errNoWorkDir 未设置 LITKIT_WORK_DIR 的公共错误。
-// 工作目录必须显式设置：所有需要文献库的命令（init/search/lib）拒绝执行，
-// 避免生成物污染任意 CWD（FR-LIB-03）。
-// 错误消息即文档：首次使用（尚无可发现的 .env）时必须给出可直接粘贴的命令。
-var errNoWorkDir = errors.New(`未设置 LITKIT_WORK_DIR（也未找到可自动发现的项目 .env）。
-  首次使用请显式指定后重跑，例如：
+// errNoWorkDir 无法确定工作目录（当前目录不可读）时的公共错误。
+// 工作目录默认当前目录；显式 LITKIT_WORK_DIR 可覆盖。
+var errNoWorkDir = errors.New(`无法确定工作目录（当前目录不可读）。
+  请显式指定后重跑，例如：
     PowerShell: $env:LITKIT_WORK_DIR = "<项目目录>"; litkit init --type empirical --lang zh
     bash:       LITKIT_WORK_DIR="<项目目录>" litkit init --type empirical --lang zh
-  之后该目录的 .env 会写 LITKIT_WORK_DIR=.，在目录内调用无需再设。
-  .env 自 CWD 向上溯源发现（LITKIT_ENV_FILE > WORK_DIR/.env > CWD/.env → 父目录）`)
+  工作目录默认当前目录；.env 只在当前目录查找，不向父级溯源。`)
 
 // deps 持有一次 CLI 调用所需的全部依赖。
 type deps struct {
@@ -126,7 +123,7 @@ func loadDeps() (*deps, error) {
 	}, nil
 }
 
-// requireWorkDir 校验工作目录已设置；未设置时返回 errNoWorkDir（FR-LIB-03）。
+// requireWorkDir 校验工作目录可用；仅在当前目录不可读时返回 errNoWorkDir（FR-LIB-03）。
 func requireWorkDir(cfg *config.Config) error {
 	if cfg.WorkDir == "" {
 		return errNoWorkDir

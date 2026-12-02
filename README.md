@@ -45,11 +45,11 @@ litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**�
 
 ## 环境变量
 
-全部配置经项目根 `.env` 读取（`LITKIT_ENV_FILE` 可指定路径；发现顺序 `LITKIT_WORK_DIR/.env` > 当前目录向上溯源，进程环境变量优先），**无任何必需密钥**。litkit 不读取全局 `.env`，每个项目通过 `litkit init` 生成并维护自己的 `.env`：
+全部配置经当前目录的 `.env` 读取（`LITKIT_ENV_FILE` 可显式指定路径；发现顺序 `LITKIT_ENV_FILE` > `LITKIT_WORK_DIR/.env` > 当前目录 `.env`，进程环境变量优先，**不向父级目录溯源**），**无任何必需密钥**。litkit 不读取全局 `.env`，每个项目通过 `litkit init` 生成并维护自己的 `.env`：
 
 | 变量                                                 | 说明                                                    |
 | ---------------------------------------------------- | ------------------------------------------------------- |
-| `LITKIT_WORK_DIR`                                  | 工作目录（初始化文献库与配置）                          |
+| `LITKIT_WORK_DIR`                                  | 工作目录（默认当前目录；不向父级继承）                  |
 | `LITKIT_ENV_FILE`                                  | 可选，显式指定 `.env` 路径                              |
 | `LITKIT_LANG`                                      | 默认写作语言（zh / en，默认 zh）                        |
 | `LITKIT_HTTP_TIMEOUT_MS` / `LITKIT_HTTP_RETRIES` | 可选，单请求超时（默认 15000ms）/ 429、5xx 重试次数（默认 2） |

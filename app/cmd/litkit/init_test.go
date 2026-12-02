@@ -41,20 +41,16 @@ func TestRequireWorkDir(t *testing.T) {
 	}
 }
 
-func TestInitCmd_rejectsWithoutWorkDir(t *testing.T) {
-	cmd := newInitCmd(&config.Config{})
-	if err := cmd.Execute(); err == nil {
-		t.Error("未设置 LITKIT_WORK_DIR 时 init 应拒绝执行")
+func TestInitCmd_defaultsToCwd(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	cmd := newInitCmd(&config.Config{Lang: lint.LangZH})
+	cmd.SetArgs([]string{"--type", "empirical", "--lang", "zh"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("未显式设置工作目录时应默认当前目录：%v", err)
 	}
-}
-
-func TestPromptWorkDir(t *testing.T) {
-	cwd := filepath.Join("E:", "paper")
-	if got := promptWorkDir(strings.NewReader("\n"), cwd); got != cwd {
-		t.Errorf("留空应使用当前目录，got %q", got)
-	}
-	if got := promptWorkDir(strings.NewReader("  D:\\tmp  \n"), cwd); got != `D:\tmp` {
-		t.Errorf("应使用输入并去除空白，got %q", got)
+	if _, err := os.Stat(filepath.Join(dir, ".env")); err != nil {
+		t.Errorf("应在当前目录生成 .env：%v", err)
 	}
 }
 

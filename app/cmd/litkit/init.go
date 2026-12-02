@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,9 +22,9 @@ const envTemplate = "# litkit 工作目录配置（由 litkit init 生成，FR-C
 	"# 完整清单与逐项注释见 app/.env.example\n" +
 	"\n" +
 	"# --- 工作目录与配置 ---\n" +
-	"# 工作目录（必填：未设置时 litkit 拒绝执行，FR-LIB-03）\n" +
+	"# 工作目录：默认当前目录（可使用 LITKIT_WORK_DIR=子目录 指向项目内其他位置）\n" +
 	"LITKIT_WORK_DIR=.\n" +
-	"# 显式 .env 路径（默认按 WORK_DIR > CWD 向上溯源 查找）\n" +
+	"# 显式 .env 路径（默认只在当前目录查找 .env，不向父级溯源）\n" +
 	"# LITKIT_ENV_FILE=\n" +
 	"# 默认写作语言模式（zh | en），作为 init/manuscript/verify 的 --lang 默认值\n" +
 	"# LITKIT_LANG=zh\n" +
@@ -132,16 +131,13 @@ func newInitCmd(cfg *config.Config) *cobra.Command {
 		Short: "初始化项目（.env + .litkit/ 目录）并注册论文类型",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// 工作目录必须显式设置（FR-LIB-03）：终端下可交互补问，非终端直接报错
+			// 工作目录默认当前目录：不向父级继承，也不写其他项目。
 			if cfg.WorkDir == "" {
-				if !isTerminal() {
-					return errNoWorkDir
-				}
 				cwd, err := os.Getwd()
 				if err != nil {
 					return errNoWorkDir
 				}
-				cfg.WorkDir = promptWorkDir(os.Stdin, cwd)
+				cfg.WorkDir = cwd
 			}
 			if err := requireWorkDir(cfg); err != nil {
 				return err
@@ -391,8 +387,8 @@ func writeIfAbsent(path, content string, force bool) (bool, error) {
 }
 
 // ensureEnvWorkDir 在已有 .env 中补充缺失的 LITKIT_WORK_DIR（保留原内容）。
-// 项目可能已有其他工具的 .env；此时不能覆盖，但必须补上工作目录，
-// 否则 init 成功后续命令仍会报未设置 LITKIT_WORK_DIR。
+// 项目可能已有其他工具的 .env；此时不能覆盖，但补上显式工作目录可避免
+// 换目录执行时默认落到调用时的当前目录。
 func ensureEnvWorkDir(path string) (bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -433,18 +429,6 @@ func fileExists(p string) bool {
 // isTerminal 检测 stdin 是否为交互终端（管道/重定向/NUL 均为 false）。
 func isTerminal() bool {
 	return isatty.IsTerminal(os.Stdin.Fd())
-}
-
-// promptWorkDir 交互式询问工作目录；留空使用当前目录。
-func promptWorkDir(in io.Reader, cwd string) string {
-	fmt.Printf("工作目录（回车使用当前目录 %s）: ", cwd)
-	scanner := bufio.NewScanner(in)
-	if scanner.Scan() {
-		if v := strings.TrimSpace(scanner.Text()); v != "" {
-			return v
-		}
-	}
-	return cwd
 }
 
 // runInitWizard 交互式初始化向导，逐项询问未显式指定的参数。

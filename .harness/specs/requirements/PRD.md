@@ -189,7 +189,7 @@ litkit 是一个面向**国内学术写作场景**的论文工具包：检索文
 |---|---|---|---|
 | FR-LIB-01 | SQLite 存储论文元数据与摘要 | P0 | 检索结果入库必须含摘要；手动录入硬校验摘要，`lib add --doi` 默认 soft（`--require-abstract` 硬拒） |
 | FR-LIB-02 | 增删查接口（CLI） | P1 | 可按 DOI/title/关键词查询；`lib list` / `lib rm` |
-| FR-LIB-03 | 库文件位置跟随工作目录 | P0 | `WORK_DIR/.litkit/litkit.db`；删除工作目录即删除库（无 TTL）。**未设置 LITKIT_WORK_DIR 时 search/lib/manuscript 拒绝执行（errNoWorkDir）；init 在终端下询问后回退 CWD，非终端拒绝**。`.env` 中的相对工作目录锚定到该 `.env` 所在目录（进程环境变量仍按 CWD 解析）。**测试固化目录：`e:\Codes\litkit\workspace`** |
+| FR-LIB-03 | 库文件位置跟随工作目录 | P0 | `WORK_DIR/.litkit/litkit.db`；删除工作目录即删除库（无 TTL）。**工作目录默认当前目录；`.env` 只在当前目录查找，不向父级溯源**。`.env` 中的相对工作目录锚定到该 `.env` 所在目录（进程环境变量仍按 CWD 解析）。**测试固化目录：`e:\Codes\litkit\workspace`** |
 | FR-LIB-04 | 本地 keyword 检索 | P1 | 当前为 LIKE 检索（标题/摘要/作者姓名，通配符转义）；FTS5+中文分词为二期 |
 | FR-LIB-06 | 引用标识 cite_key | P0 | 3 字母 a-zA-Z 唯一（空间耗尽升 4/5 字母）；入库自动分配；查询大小写不敏感；AI 引用与引用标记的唯一入口 |
 | FR-LIB-07 | 引用标记 paper_refs | P1 | 记录"哪句话引用哪篇文献"（cite_key + 句子指纹 + 手稿）；同句重复引用幂等 |
@@ -315,7 +315,7 @@ litkit rules
 | LITKIT_UNPAYWALL_EMAIL | 可选 | 全文 OA 解析必需（Unpaywall，FR-FETCH-02） |
 | LITKIT_SCI_HUB_URL | 可选 | Sci-Hub 兜底镜像（默认 https://sci-hub.se，FR-FETCH-03） |
 | LITKIT_IEEE_API_KEY / LITKIT_ACM_API_KEY | 二期激活对应源必需 | 启用源工具 |
-| LITKIT_WORK_DIR | 必填 | 统一工作目录。**未设置时 search/lib/manuscript 拒绝执行（errNoWorkDir，FR-LIB-03）；init 终端下询问、非终端拒绝**。库文件 `WORK_DIR/.litkit/litkit.db`。**测试固化目录：`e:\Codes\litkit\workspace`**（库文件、输出文件落于此） |
+| LITKIT_WORK_DIR | 可选 | 统一工作目录，**默认当前目录**（不向父级继承）。`.env` 只在当前目录查找。库文件 `WORK_DIR/.litkit/litkit.db`。**测试固化目录：`e:\Codes\litkit\workspace`**（库文件、输出文件落于此） |
 | LITKIT_ENV_FILE | 可选 | 显式 .env 路径 |
 | LITKIT_LANG | 可选 | 默认写作语言模式（zh/en） |
 | LITKIT_DEFAULT_MAX_RESULTS / LITKIT_DEFAULT_RECENT_YEARS / LITKIT_DEFAULT_SEARCH_MODE / LITKIT_SEARCH_TIMEOUT_MS | 可选 | 检索默认值：每源条数（5）/ 最近年数（3）/ 检索等级（tiab）/ 整体超时（60000ms） |

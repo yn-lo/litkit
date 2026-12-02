@@ -93,7 +93,7 @@ func newRootCmd(d *deps) *cobra.Command {
 
 输出默认 JSON，可被 AI shell 调用。
 
-配置（.env 自动发现：LITKIT_WORK_DIR/.env > CWD/.env 向上溯源，进程环境变量优先）：
+配置（工作目录默认当前目录；.env 只在当前目录查找，或由 LITKIT_ENV_FILE / LITKIT_WORK_DIR 显式指定）：
   LITKIT_PROXY_URL   显式代理（http/https/socks5，如 http://127.0.0.1:7890）；
                       设置后全部外呼（检索源/元数据/全文/LLM 评分）统一走代理。
                       网络受限环境（检索报 TLS handshake timeout 等）必配。

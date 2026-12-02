@@ -34,7 +34,7 @@ litkit search <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since 
 | `-y, --year` | 精确年份过滤（源支持时） | 无 |
 | `--keep-no-abstract` | 保留无摘要论文（默认过滤，FR-SEARCH-03） | 关 |
 | `--exclude` | 逗号分隔排除词：标题或摘要命中任一排除词即剔除（本地召回后筛查，先排除后入库） | 无 |
-| `--no-store` | 探索模式：只检索不入库，不分配 citeKey（无需 `LITKIT_WORK_DIR`）；确认相关后去掉本选项正式检索 | 关 |
+| `--no-store` | 探索模式：只检索不入库，不分配 citeKey（无需工作目录/文献库）；确认相关后去掉本选项正式检索 | 关 |
 | `--full` | 输出完整元数据 + 完整错误（默认精简视图，FR-IFACE-02） | 关 |
 
 > 远程与本地检索均仅 keyword 模式（FR-SEARCH-07）。
@@ -219,7 +219,7 @@ litkit rules
 | `types` | 适用论文类型（空=`[]` 表示全部类型） |
 | `from` | 启用模式：`chapter` \| `draft` \| `final`（递增） |
 
-> 纯查询命令，不依赖 `LITKIT_WORK_DIR`。
+> 纯查询命令，不依赖工作目录/文献库。
 
 ```
 litkit fix <file.md> [file2.md ...] [--rule R3.1,R3.2] [--skip R2.1]
@@ -259,7 +259,7 @@ litkit verify <file.md> [file2.md ...] [--lang zh|en] [--mode chapter|draft|fina
 | `--md` | 人类可读 Markdown 报告输出路径（覆盖写；相对路径按当前工作目录） | `<WORK_DIR>/outputs/verify-report.md` |
 | `--no-md` | 不生成人类可读报告（与 `--md` 同时给出时以 `--no-md` 为准） | 关 |
 
-> 需要 `LITKIT_WORK_DIR`（读取 `.litkit/<type-lang>/manuscript-spec.yaml` 阈值配置）。显式类型/语言不会被自动检测覆盖；文件缺失时使用匹配预设，无可用预设（如 book/en）或规范文件无效时返回错误。
+> 需要工作目录（默认当前目录；读取 `.litkit/<type-lang>/manuscript-spec.yaml` 阈值配置）。显式类型/语言不会被自动检测覆盖；文件缺失时使用匹配预设，无可用预设（如 book/en）或规范文件无效时返回错误。
 > 查库类附加检查（R5.6 引用存在 / R5.7 撤稿 / R5.8 时效 / R5.9 自引）已纳入规则列表，归属 citation 类别，draft 起启用；同样遵循 `--rule`/`--skip` 和 `--check`/`--skip-check` 筛选：局部验证（如 `--rule R3.1` 或 `--check punctuation`）不会被缺失引用阻断。
 > 46 条规则（30 A 类自动判定 + 16 S 类半自动）；S 类命中仅提示人工确认，不判 fail。
 > spec 的 `skip_rules` 字段可永久跳过指定规则（等效每次 `--skip`）。
@@ -323,7 +323,7 @@ AI 应先跑 `litkit fix` 再重跑 verify，不要逐行手改标点。
 | LITKIT_PUBMED_API_KEY | 可选 | PubMed 速率提升（无 key 3 req/s，有 key 10 req/s） |
 | LITKIT_IEEE_API_KEY | 二期激活 IEEE 必需 | 启用 IEEE 源 |
 | LITKIT_ACM_API_KEY | 二期激活 ACM 必需 | 启用 ACM 源 |
-| LITKIT_WORK_DIR | 必填 | 统一工作目录（库/输出默认在此）。**未设置时 init/search/lib 拒绝执行（errNoWorkDir，FR-LIB-03）**。测试固化目录：`e:\Codes\litkit\workspace` |
+| LITKIT_WORK_DIR | 可选 | 统一工作目录（库/输出默认在此），**默认当前目录**；不向父级继承。测试固化目录：`e:\Codes\litkit\workspace` |
 | LITKIT_ENV_FILE | 可选 | 显式 .env 路径 |
 | LITKIT_LANG | 可选 | 默认写作语言模式（zh/en），作为 init / lint init / manuscript / verify 的 `--lang` 默认值 |
 | LITKIT_UNPAYWALL_EMAIL | 可选 | 全文 OA 解析必需（fetch，FR-FETCH-02） |
@@ -353,7 +353,7 @@ AI 应先跑 `litkit fix` 再重跑 verify，不要逐行手改标点。
 `LITKIT_ENV_FILE` 指定 > `WORK_DIR/.env` > 当前目录 `.env` > 项目根 `.env`
 
 仅加载项目级 `.env`，不读取全局配置；进程环境变量优先于 `.env`。
-`.env` 中的相对 `LITKIT_WORK_DIR` / `LITKIT_FETCH_DOWNLOAD_DIR` 锚定到该 `.env` 所在目录；进程环境变量中的相对值按 cwd 解析。
+`.env` 只在当前目录查找（`LITKIT_ENV_FILE` / `LITKIT_WORK_DIR/.env` 显式优先），**不向父级溯源**。`.env` 中的相对 `LITKIT_WORK_DIR` / `LITKIT_FETCH_DOWNLOAD_DIR` 锚定到该 `.env` 所在目录；进程环境变量中的相对值按 cwd 解析。
 
 ## 3. 数据交换格式
 
