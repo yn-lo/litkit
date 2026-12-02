@@ -241,14 +241,14 @@ func TestInitWorkdir_forceKeepsEnv(t *testing.T) {
 	}
 }
 
-// TestInitWorkdir_forceKeepsVerifierModels --force 不得清空可能含 API key 的 verifier_models.json。
+// TestInitWorkdir_forceKeepsVerifierModels --force 不得清空用户已改写的 verifier_models.json。
 func TestInitWorkdir_forceKeepsVerifierModels(t *testing.T) {
 	dir := t.TempDir()
 	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	vmPath := filepath.Join(dir, ".litkit", "verifier_models.json")
-	custom := `{"models":[{"id":"x","enabled":true,"api_key":"sk-secret"}]}`
+	custom := `{"models":[{"id":"x","enabled":true,"base_url":"https://example.com/v1"}]}`
 	if err := os.WriteFile(vmPath, []byte(custom), 0o600); err != nil {
 		t.Fatalf("write verifier_models: %v", err)
 	}

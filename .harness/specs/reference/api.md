@@ -58,7 +58,7 @@ litkit init --type review|empirical|qualitative|book|proposal --lang zh|en [--fo
 
 | 参数 | 说明 | 默认 |
 |---|---|---|
-| `--force` | 覆盖已生成的模板文件（`.env` / `.litkit/verifier_models.json` **永不覆盖**，避免丢失密钥） | 关 |
+| `--force` | 覆盖已生成的模板文件（`.env` / `.litkit/verifier_models.json` **永不覆盖**，避免丢失本地配置与模型清单） | 关 |
 | `--type` | 论文类型：`review`（综述）\| `empirical`（四段式实证）\| `qualitative`（质性研究，主题呈现）\| `book`（书籍，中文编校细则）\| `proposal`（标书）；非终端模式必填 | 终端向导 |
 | `--lang` | 撰写语言；非终端模式必填 | 终端向导 |
 | `--journal` | 目标期刊名称（写入 spec 的 `journal` 字段；当前仅留档，暂无规则读取） | 空 |

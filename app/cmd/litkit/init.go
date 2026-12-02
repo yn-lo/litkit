@@ -62,9 +62,9 @@ const envTemplate = "# litkit 工作目录配置（由 litkit init 生成，FR-C
 	"# LITKIT_ACM_API_KEY=\n" +
 	"\n" +
 	"# --- LLM 引用评分（可选）---\n" +
-	"# 推荐直接在 .litkit/verifier_models.json 每模型 api_key/base_url 配置（该副本勿提交 git）\n" +
-	"# 启用条件：models[].enabled=true 且有 api_key 即自动生效，无需总开关\n" +
-	"# 以下为 env 回落方式（JSON 未填时生效；按模型变量优先于全局）\n" +
+	"# API key 仅通过环境变量注入；.litkit/verifier_models.json 禁止配置 api_key。\n" +
+	"# 启用条件：models[].enabled=true 且对应 env 提供 api_key 即自动生效，无需总开关。\n" +
+	"# 全局凭据（所有启用模型共用；设置了按模型变量时被其覆盖）\n" +
 	"# LITKIT_LLM_API_KEY=sk-xxx\n" +
 	"# LITKIT_LLM_BASE_URL=https://api.openai.com/v1\n" +
 	"# 按模型命名约定：模型 id 大写、非字母数字转下划线（如 deepseek-chat → DEEPSEEK_CHAT）\n" +
