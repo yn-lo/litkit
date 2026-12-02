@@ -106,7 +106,7 @@ const (
 		"## litkit 项目约定\n" +
 		"\n" +
 		"- **动笔前必读**：`.litkit/<type-lang>/manuscript-spec.yaml` 顶部注释（撰写硬性规定唯一事实源）；完整使用地图见 `.litkit/AGENTS.md`\n" +
-		"- **默认草稿版**：撰写与修改只写 `manuscript/*.md`，引用保持 `[@citeKey]`；用户明确要求时才输出校对版（`litkit manuscript --preview`）或投稿版（`litkit manuscript [-s 样式] [--docx]`）\n" +
+		"- **默认草稿版**：撰写与修改只写 `manuscript/*.md`，引用保持 `[@citeKey]`，摘要默认不写；用户明确要求时才输出校对版（`litkit manuscript --preview`）或投稿版（`litkit manuscript [-s 样式] [--docx]`）\n" +
 		"- **完成后必验**：`litkit verify manuscript/*.md --type <type> --lang <lang>`；投稿版须 `--mode final` 全过\n" +
 		"- **技能**：`.agents/skills/` 下 litkit（检索/引用/验证）、academic-style（语言风格）、manuscript-format（叙事格式，按类型读 references/）\n" +
 		"- **红线**：不编造文献（citeKey 必须来自文献库）、不编造事实（无支撑用 `[待引证]`）、不篡改引用结论\n" +
@@ -244,7 +244,7 @@ func ensureProjectInfra(dir string, force bool) ([]string, error) {
 		created = append(created, ".gitignore")
 	}
 
-	// .litkit/ 共享文件（verifier_models.json；已存在时永不覆盖，可能含 API key）
+	// .litkit/ 共享文件（verifier_models.json；已存在时永不覆盖，避免丢失用户模型配置）
 	infraFiles, err := lint.InitProjectInfra(dir)
 	if err != nil {
 		return nil, err

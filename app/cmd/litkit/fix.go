@@ -28,6 +28,7 @@ func newFixCmd(cfg *config.Config) *cobra.Command {
 文件原地覆盖；修复后建议再跑 litkit verify 验证。`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			args = expandPathPatterns(args)
 			lang, _ := cmd.Flags().GetString("lang")
 			paperType, _ := cmd.Flags().GetString("type")
 			ruleFlag, _ := cmd.Flags().GetString("rule")

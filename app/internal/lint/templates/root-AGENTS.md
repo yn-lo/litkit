@@ -3,9 +3,20 @@
 > litkit 工具使用地图，由 `litkit init` 生成。
 > 撰写硬性规定见 `.litkit/<type-lang>/manuscript-spec.yaml`（AI 必读）。
 
+## 文件索引
+
+| 文件 | 用途 |
+|---|---|
+| `.litkit/AGENTS.md` | 本文件：完整使用地图 |
+| `.litkit/<type-lang>/manuscript-spec.yaml` | 撰写硬性规定与全部阈值（单一事实源） |
+| `.litkit/verifier_models.json` | LLM 引用评分模型清单（`api_key` 只走环境变量，禁止写入本文件） |
+| `.agents/skills/litkit/SKILL.md` | litkit 技能总入口；`references/literature-search.md`（检索）、`references/manuscript-writing.md`（撰写流程） |
+| `.agents/skills/academic-style/SKILL.md` | 语言风格方法论（论证、修辞、AI 痕迹） |
+| `.agents/skills/manuscript-format/SKILL.md` | 叙事格式骨架；`references/` 下按类型取 empirical / qualitative / review / book，图表见 figures-tables.md |
+
 ## 核心命令
 
-- `litkit search "<英文关键词>"` — 跨源检索并自动入库（默认精简视图：citeKey/title/firstAuthor/year/venue/docType/abstract）
+- `litkit search "<英文关键词>"` — 跨源检索并自动入库（默认精简视图：citeKey/title/firstAuthor/year/venue/docType/citations/abstract）
   - `-s arxiv,pubmed` 源过滤；`-n 5` 每源条数；`--mode tiab|full` 检索等级
   - `--no-store` 探索模式：只返回不入库（无 citeKey），检索词试跑用
   - `--exclude TERM,...` 排除词；`--years 10` / `--since 2015` 放宽时间范围
@@ -16,7 +27,7 @@
 - `litkit fetch <citeKey|doi>` — 按需取全文（Unpaywall OA → Sci-Hub 兜底，PDF 落盘 + 全文入库）
   - 仅在需要核对具体实验细节/原文数据时使用；默认摘要工作流无需全文
 - `litkit lib get <citeKey> [citeKey ...]` — **按 citeKey 取完整元数据（含摘要）**，修订文稿时用这个，勿用 `lib list` 全量翻找
-- `litkit lib add <metadata.json | --> [--doi|--pmid|--arxiv <标识符>]` — 入库检索源覆盖不到的文献（中文库文献、图书、网页）
+- `litkit lib add <metadata.json | -> [--doi|--pmid|--arxiv <标识符>]` — 入库检索源覆盖不到的文献（中文库文献、图书、网页）
   - 手动录入必填 `title` + `abstract`；`-` 表示从 stdin 读 JSON（免临时文件）
 - `litkit lib list / search / rm / stats / path` — 文献库管理
 - `litkit export [papers.json | -] [--keys K1,K2 | --all] [-f bibtex|ris|text]` — 导出引用
@@ -44,7 +55,9 @@
 
 ## 撰写注意事项
 
-- 手稿文件（`manuscript/*.md`）**仅含正文**，不写摘要、关键词、参考文献列表
+- 手稿文件（`manuscript/*.md`）**仅含正文**：不写关键词与参考文献列表
+- **摘要默认不写**（草稿版建议留空）；仅在准备输出投稿版前，先在草稿中补写摘要，再跑 `litkit verify --mode final`。
+  R8.2 摘要字数、R4.9 摘要禁引用只在稿件存在摘要节时生效
 - 引用用 `[@<citeKey>]` 占位符，不展开元数据
 - 引用模式看 spec 的 `citation_mode`：默认 inline（`[@citeKey]` 内联引用）；endnote（标书等）正文**禁止内联引用**，参考文献编号条目置于报告正文末尾（R10.3）
 - 标书（proposal）封面字段（负责人、单位、电话等）写在首个正文章节标题之前，不参与字数与用词审查；占位符 `〔　〕` 会被 R10.4 提示
@@ -56,9 +69,9 @@
 
 | 版本 | 何时用 | 产出 / 命令 |
 |---|---|---|
-| 草稿版（默认） | 所有撰写与修改 | 只写 `manuscript/*.md`，引用保持 `[@citeKey]`；**不运行 `litkit manuscript`**；verify 用 `--mode chapter|draft` |
+| 草稿版（默认） | 所有撰写与修改 | 只写 `manuscript/*.md`，引用保持 `[@citeKey]`，**摘要默认不写**；**不运行 `litkit manuscript`**；verify 用 `--mode chapter|draft` |
 | 校对版 | 用户明确要求核对引用/清样 | `litkit manuscript draft.md --preview` → `{base}_{时间戳}.preview.md`（自描述标记 + 文末核对清单），仅供人工核对，不投稿 |
-| 投稿版 | 用户明确要求成稿/投稿/送审 | `litkit manuscript draft.md [-s gb7714-2025|apa|ieee|<.csl>] [--docx]` → `{base}_{时间戳}.md`（CSL 渲染正文 + 文末参考文献）+ `.bib` + `.ris`（+ `.docx`，需 Pandoc）；前置 `litkit verify --mode final` 全过 |
+| 投稿版 | 用户明确要求成稿/投稿/送审 | `litkit manuscript draft.md [-s gb7714-2025|apa|ieee|<.csl>] [--docx]` → `{base}_{时间戳}.md`（CSL 渲染正文 + 文末参考文献）+ `.bib` + `.ris`（+ `.docx`，需 Pandoc）；前置 `litkit verify --mode final` 全过（含摘要时先补写摘要） |
 
 - 回复中必须说明本次生成的是哪一版。
 - 产物默认落 `outputs/`（`WORK_DIR/outputs`），文件名带毫秒时间戳，不覆盖上一版。
@@ -73,7 +86,7 @@
 
 两种反模式都禁止："为引而写"（叙事迁就检索结果）与"为顺而编"（给逻辑层塞编造事实）。
 
-1. **立意**：探索性检索确认研究缺口（开放式调研交 deep-research 技能），产出大纲 + 各节论断清单。
+1. **立意**：探索性检索确认研究缺口（开放式调研交 deep-research 技能，若已安装该外部技能），产出大纲 + 各节论断清单。
    **骨架定不下来，文献就会替你当组织者**
 2. **撰写（边写边检索）**：按骨架逐节写（每节只做自己的事：方法不报产出、结果不解释、讨论不复述），**摘要全程可用**。写到需要证据处当场检索（论断级英文词）：
    - 检索到且确实支撑 → 放 `[@citeKey]`
@@ -85,10 +98,11 @@
 4. **验证**：`litkit verify --mode final`（`[待引证]` 必须清零，R5.2）；
    报告里 `fixable: true` 的违规先跑 `litkit fix manuscript/*.md` 自动修正，再处理剩余；
    `fixHint` 字段直接给出建议命令。
-   引错用 `--report citation-refs` 检出（需配置 LLM，见 SKILL.md）
+   引错用 `--report citation-refs` 检出（需配置 LLM，见 `.agents/skills/litkit/SKILL.md`）
 
 逐处检索会自动入库、累积弱相关文献，用 `-n 3` 控制条数以免污染文献库。
-方法论详见 **academic-style** 技能；细节见 litkit 技能 `references/manuscript-writing.md`。
+方法论详见 `.agents/skills/academic-style/SKILL.md`；撰写流程细节见 `.agents/skills/litkit/references/manuscript-writing.md`；
+章节骨架与图表规范见 `.agents/skills/manuscript-format/SKILL.md`。
 
 ## 重要规则（AI 必读）
 

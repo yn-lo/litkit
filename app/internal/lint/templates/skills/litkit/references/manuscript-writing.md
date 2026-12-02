@@ -2,7 +2,8 @@
 
 ## 手稿规范
 
-- 手稿文件（`manuscript/*.md`）**仅含正文**，不写摘要、关键词、参考文献列表
+- 手稿文件（`manuscript/*.md`）**仅含正文**：不写关键词与参考文献列表
+- **摘要默认不写**（草稿版建议留空）；仅在准备投稿版前，先在草稿中补写摘要，再跑 `litkit verify --mode final`（R8.2/R4.9 仅在存在摘要节时生效）
 - 引用用 `[@<citeKey>]` 占位符，不展开元数据
 - **动笔前必须先读** `.litkit/<type-lang>/manuscript-spec.yaml` 顶部注释（撰写硬性规定唯一事实源）；所有字数、引用、章节与格式阈值以它为准
 
@@ -34,7 +35,7 @@
 ### 1. 立意
 
 探索性检索确认研究缺口真实存在、划定范围、避免选题重复
-（开放式主题调研交 **deep-research** 技能——litkit 的 `search` 只做具体文献检索，不做探索式归纳）。
+（开放式主题调研交 **deep-research** 技能——外部技能，若已安装；litkit 的 `search` 只做具体文献检索，不做探索式归纳）。
 
 产出：**大纲 + 各节论断清单**。引言的"研究缺口"本身是文献论断，必须检索才能立住。
 
@@ -87,8 +88,8 @@ litkit verify manuscript/*.md --type <type> --lang <lang> --mode final
   标题标点/引用位置等）用 `litkit fix manuscript/*.md` 一次改完，再重跑 verify；
   顶层 `fixHint` 直接给出建议命令，不要逐行手改标点
 - **引错**（引得上但撑不住）由 `--report citation-refs` 检出：LLM 逐句评"引用句 ↔ 该文献摘要"
-  的吻合度，能抓结论不符、数字编造、过度归因。配置与边界见 SKILL.md
-- 引用健康检查（R5.6~R5.9）见 SKILL.md
+  的吻合度，能抓结论不符、数字编造、过度归因。配置与边界见 `../SKILL.md`
+- 引用健康检查（R5.6~R5.9）见 `../SKILL.md`
 
 ## 验证命令
 
@@ -114,15 +115,18 @@ litkit verify manuscript/*.md --type <type> --lang <lang> [选项]
 | 类别 | 说明 | 对应规则 |
 |---|---|---|
 | `language` | 语言合规 | R0.1, R0.2 |
-| `structure` | 章节结构 | R1.1, R1.4-R1.9 |
+| `structure` | 章节结构 | R1.1, R1.4-R1.9, R10.4 |
 | `heading` | 标题规范 | R1.2, R1.3, R7.1 |
 | `statistics` | 统计格式 | R2.1 |
-| `punctuation` | 标点符号 | R3.1, R3.2, R3.5, R3.6 |
-| `style` | 行文风格 | R4.2 |
-| `citation` | 引用规范 | R5.1-R5.4, R6.1 |
+| `punctuation` | 标点符号 | R3.1-R3.6 |
+| `style` | 行文风格 | R4.2-R4.10, R7.3 |
+| `citation` | 引用规范 | R5.1-R5.4, R5.6-R5.9, R6.1, R10.3 |
 | `boast_words` | 自我夸大/AI痕迹 | R7.2 |
-| `word_counts` | 字数统计 | R8.1-R8.3 |
+| `word_counts` | 字数统计 | R8.1-R8.3, R10.2 |
 | `todo` | 用户标记 | R9.1 |
+
+> R1.4、R5.6-R5.9、R10.3 自 `draft` 模式起生效；其余规则随 `chapter`/`draft`/`final` 递增启用。
+> R5.6-R5.9 需本地文献库（`--type/--lang` 生成 `.litkit`），R5.7 撤稿检查会联网查 Crossref。
 
 ## 验证模式
 

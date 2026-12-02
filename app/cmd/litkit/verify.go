@@ -65,6 +65,7 @@ AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 			if err := requireWorkDir(cfg); err != nil {
 				return err
 			}
+			args = expandPathPatterns(args)
 			lang, _ := cmd.Flags().GetString("lang")
 			modeStr, _ := cmd.Flags().GetString("mode")
 			paperType, _ := cmd.Flags().GetString("type")

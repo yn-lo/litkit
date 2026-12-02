@@ -28,6 +28,8 @@ description: 使用 litkit 工具包完成学术写作全流程：跨源检索�
 
 只有当用户落地在使用 litkit CLI 写作/检索/验证，或明确要求调用 litkit 时才执行本技能。
 
+> 上表所列 academic-paper / academic-paper-reviewer / deep-research / academic-pipeline / dedup-engine 均为**外部技能**，不由 `litkit init` 生成。未安装时不要声称可以调用，直接说明 litkit 不覆盖该能力。
+
 ## Instructions
 
 ### 文献检索
@@ -75,7 +77,8 @@ litkit fetch Kxq             # 或 litkit fetch 10.1000/xyz
 
 详见 `references/manuscript-writing.md`。
 
-- 手稿文件（`manuscript/*.md`）**仅含正文**，不写摘要、关键词、参考文献列表
+- 手稿文件（`manuscript/*.md`）**仅含正文**：不写关键词与参考文献列表
+- **摘要默认不写**（草稿版建议留空）；仅在准备投稿版前，先在草稿中补写摘要，再跑 `litkit verify --mode final`（R8.2/R4.9 仅在存在摘要节时生效）
 - 引用用 `[@<citeKey>]` 占位符，不展开元数据；行内代码、围栏代码和缩进代码中的占位符保持字面量，不查库、不渲染
 - **动笔前必须先读** `.litkit/<type-lang>/manuscript-spec.yaml` 顶部注释；所有字数、引用、章节与格式阈值以它为准
 - **撰写工作流**（立意 → 撰写/边写边检索 → 回填复核 → 验证）见 `references/manuscript-writing.md`；
@@ -136,7 +139,7 @@ P 值 R2.1、标题标点 R1.2/R7.1、引用位置 R6.1 等）可由 `litkit fix
 - R5.4 待办标记 `[TODO]`/`[TBD]`：draft 起即违规（A 类），任何阶段都应清除
 - R6.1 引用位置：`[@citeKey]` 须置于句末标点**之前**（`结论成立[@key2021]。`）
 
-**引用健康检查**（final 模式，需本地库 `--type/--lang` 生成 `.litkit`）：
+**引用健康检查**（draft 起启用，需本地库与 `--type/--lang` 生成的 `.litkit`；draft 阶段即会查库，R5.7 还会联网查 Crossref，可用 `--skip R5.7` 临时关闭）：
 
 - R5.6 引用防伪：`[@citeKey]` 必须存在于本地库（A 类，退出码 1）；R5.6–R5.9 遵循 verify 的 `--rule`/`--skip` 筛选（如 `--rule R3.1` 局部验证时不查库）
 - R5.7 撤稿：联网查 Crossref，被引文献已撤稿即报（A 类）

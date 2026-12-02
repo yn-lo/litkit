@@ -25,7 +25,7 @@ sections:
   - Conclusion
 word_counts:
   total: [5000, 9000]       # Total word count [min, max] (qualitative papers run longer than four-section empirical)
-  abstract: [250, 350]      # Abstract word count [min, max]
+  abstract: [250, 350]      # Abstract word count [min, max] (draft skips abstract; add before submission)
   paragraph: [80, 300]      # Per-paragraph word count [min, max]
 citation:
   count: [30, 70]           # Total citation count [min, max]
