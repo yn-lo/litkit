@@ -172,7 +172,9 @@ func TestRule_R1_1(t *testing.T) {
 }
 
 func TestRule_R1_2(t *testing.T) {
-	fr := runContent(t, "# 这是一个非常非常非常非常非常非常非常长的标题\n", DefaultSpec(), zhChapter())
+	spec := DefaultSpec()
+	longTitle := "# " + strings.Repeat("标", spec.Heading.MaxLength+1) + "\n"
+	fr := runContent(t, longTitle, spec, zhChapter())
 	if got := violationsOf(fr, "R1.2"); len(got) == 0 {
 		t.Error("超长标题应违规")
 	}
