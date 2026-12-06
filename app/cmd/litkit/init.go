@@ -85,10 +85,8 @@ const envTemplate = "# litkit 工作目录配置（由 litkit init 生成，FR-C
 // gitignoreBlock litkit 在项目 .gitignore 中维护的受管区块（幂等追加）。
 const gitignoreBlock = "# >>> litkit（由 `litkit init` 生成，勿删） >>>\n" +
 	".env\n" +
-	".litkit/litkit.db\n" +
-	"*.db-shm\n" +
-	"*.db-wal\n" +
-	".litkit/verifier_models.json\n" +
+	".litkit/\n" +
+	".agents/\n" +
 	"outputs/\n" +
 	"downloads/\n" +
 	"# <<< litkit <<<\n"

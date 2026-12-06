@@ -376,7 +376,7 @@ func TestInitWorkdir_createsGitignore(t *testing.T) {
 		t.Fatalf("应生成 .gitignore：%v", err)
 	}
 	got := string(data)
-	for _, want := range []string{gitignoreMarker, ".env", ".litkit/litkit.db", ".litkit/verifier_models.json", "outputs/", "downloads/"} {
+	for _, want := range []string{gitignoreMarker, ".env", ".litkit/", ".agents/", "outputs/", "downloads/"} {
 		if !strings.Contains(got, want) {
 			t.Errorf(".gitignore 应含 %q：%s", want, got)
 		}

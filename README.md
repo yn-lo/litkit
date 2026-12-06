@@ -71,7 +71,7 @@ litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**�
 
 - 安装到当前用户目录 `%LocalAppData%\Programs\litkit`，无需管理员权限；
 - 自动加入当前用户 `PATH`，任意目录可直接执行 `litkit`；
-- 配置随项目：在项目目录执行 `litkit init` 生成项目级 `.env`（API key、代理等只作用于该项目；不创建全局配置），并在 `.gitignore` 追加受管忽略区块（`.env`、本地库、`verifier_models.json`、`outputs/`、`downloads/`）；
+- 配置随项目：在项目目录执行 `litkit init` 生成项目级 `.env`（API key、代理等只作用于该项目；不创建全局配置），并在 `.gitignore` 追加受管忽略区块（`.env`、`.litkit/`、`.agents/`、`outputs/`、`downloads/`）；
 - **升级**：下载新版本安装包覆盖安装即可，文献库与配置不受影响；
 - **卸载**：自动移除 `PATH` 条目，不删除项目内已有的 `.env` 与文献库。
 
