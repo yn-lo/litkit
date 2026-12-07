@@ -1,0 +1,107 @@
+# 观察性研究单一事实源
+# 用法：复制为项目文件，逐项填写；未确定项保持 null 或空串，禁止编造。
+# 方案与 ICF 中的数字、日期、联系人必须从此表取数。
+
+meta:
+  template_source: "通用观察性研究方案模板 2024.08.06 / 知情同意书模板 2024.10.07"
+  template_version: ""
+  institution: ""
+  project_name: ""          # 与项目管理系统表单一致
+  protocol_no: ""
+  protocol_version: ""
+  protocol_date: ""
+  icf_version: ""
+  icf_date: ""
+
+study:
+  title: ""                 # 标题体现设计类型
+  design: ""                # cohort | case_control | cross_sectional | nested_case_control | case_cohort | case_case | case_crossover
+  design_detail: ""         # 固定/动态；前瞻/回顾/双向；匹配/非匹配
+  setting: ""               # 研究现场：医院/社区/学校/数据库；单/多中心
+  centers: ""               # 单中心/多中心；牵头/参与
+  hypothesis: ""
+  objectives: []
+  data_basis: ""            # 既往数据或前瞻性数据
+
+team:
+  pi: ""
+  members: []               # 每项建议含 name、role、department、gcp_trained
+
+population:
+  source: ""                # 社区/医院/门诊/住院/EMR/EHR/医保/登记
+  diagnosis_standard: ""
+  inclusion: []
+  exclusion: []
+  sampling_period: ""       # 起止年月；横断面写时点或时期
+  follow_up: ""             # 时长、时点、时间窗
+  loss_to_follow_up_plan: ""
+  recruitment: ""
+  withdrawal: ""
+
+retrospective:
+  is_retrospective: false
+  index_date: ""            # 索引日期
+  observation_window: ""    # 观察窗
+  data_freeze_date: ""      # 数据冻结日
+  chart_review_window: ""   # 病历/数据库抽取时间范围
+  data_sources: []          # EMR/EHR/医保/登记/监测
+  consent_waiver: false
+  waiver_reason: ""
+
+variables:
+  exposure:
+    definition: ""
+    measurement: ""
+    source: ""
+  outcomes:
+    primary: []
+    secondary: []
+  confounders: []
+  effect_modifiers: []
+
+sample_size:
+  total: null
+  per_group: null
+  centers_enrolled: null
+  alpha: null
+  power: null
+  expected_effect: ""
+  dropout_rate: null
+  method: ""                # 公式或软件
+  rationale: ""
+
+procedures:
+  visits: []                # 每项建议含 name、window、assessments
+  biospecimens:
+    collected: false
+    types: []
+    volume_per_draw: ""
+    draws: null
+    storage: ""
+    retention: ""
+    reuse: ""
+    destruction: ""
+
+risks_benefits:
+  risks: []                 # 身体/心理/社会/法律/经济；隐私/额外检查/心理不适
+  risk_probability: ""
+  risk_minimization: []
+  direct_benefit: ""        # 观察性研究通常为“无直接获益”；如有，说明依据
+  societal_benefit: ""
+  harm_management: ""
+  compensation: ""
+  costs: ""
+
+ethics:
+  ec_name: ""
+  ec_phone: ""
+  approval_status: ""
+  consent_process: ""
+  privacy_measures: ""
+  data_retention: ""
+  conflict_of_interest: ""
+
+contacts:
+  pi: ""
+  research_contact: ""
+  phone_24h: ""

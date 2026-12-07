@@ -14,6 +14,7 @@
 | `.agents/skills/academic-style/SKILL.md` | 语言风格方法论（论证、修辞、AI 痕迹） |
 | `.agents/skills/citation-audit/SKILL.md` | 逐句引证核实：断言清单、证据分级（A-D）、补引/改写、五道门禁 |
 | `.agents/skills/manuscript-format/SKILL.md` | 叙事格式骨架；`references/` 下按类型取 empirical / qualitative / review / book，图表见 figures-tables.md |
+| `.agents/skills/observational-study/SKILL.md` | 观察性研究方案与知情同意书；`references/` 下 protocol（方案）、icf（知情同意书）、study-facts.yaml（单一事实源） |
 
 ## 核心命令
 

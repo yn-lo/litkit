@@ -102,10 +102,20 @@ func TestInitWorkdir_createsFiles(t *testing.T) {
 		".agents/skills/manuscript-format/references/empirical.md",
 		".agents/skills/manuscript-format/references/qualitative.md",
 		".agents/skills/manuscript-format/references/figures-tables.md",
+		".agents/skills/observational-study/SKILL.md",
+		".agents/skills/observational-study/references/protocol.md",
+		".agents/skills/observational-study/references/icf.md",
+		".agents/skills/observational-study/references/study-facts.yaml",
 	} {
 		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
 			t.Errorf("应生成 %s：%v", rel, err)
 		}
+	}
+	obsSkill := filepath.Join(dir, ".agents", "skills", "observational-study", "SKILL.md")
+	if data, err := os.ReadFile(obsSkill); err != nil {
+		t.Errorf("read observational-study SKILL.md: %v", err)
+	} else if !strings.Contains(string(data), "study-facts.yaml") {
+		t.Error("observational-study SKILL.md 应指向 study-facts.yaml")
 	}
 	// AGENTS.md 应含检索命令 + 论文类型清单
 	data, err := os.ReadFile(filepath.Join(dir, ".litkit", "AGENTS.md"))

@@ -26,6 +26,10 @@ import (
 //go:embed templates/skills/manuscript-format/references/figures-tables.md
 //go:embed templates/skills/manuscript-format/references/review.md
 //go:embed templates/skills/manuscript-format/references/book.md
+//go:embed templates/skills/observational-study/SKILL.md
+//go:embed templates/skills/observational-study/references/protocol.md
+//go:embed templates/skills/observational-study/references/icf.md
+//go:embed templates/skills/observational-study/references/study-facts.yaml
 //go:embed templates/empirical-zh/manuscript-spec.yaml
 //go:embed templates/qualitative-zh/manuscript-spec.yaml
 //go:embed templates/review-zh/manuscript-spec.yaml
@@ -71,6 +75,10 @@ var skillFiles = []tmplFile{
 	{"manuscript-format/references/figures-tables.md", "templates/skills/manuscript-format/references/figures-tables.md"},
 	{"manuscript-format/references/review.md", "templates/skills/manuscript-format/references/review.md"},
 	{"manuscript-format/references/book.md", "templates/skills/manuscript-format/references/book.md"},
+	{"observational-study/SKILL.md", "templates/skills/observational-study/SKILL.md"},
+	{"observational-study/references/protocol.md", "templates/skills/observational-study/references/protocol.md"},
+	{"observational-study/references/icf.md", "templates/skills/observational-study/references/icf.md"},
+	{"observational-study/references/study-facts.yaml", "templates/skills/observational-study/references/study-facts.yaml"},
 }
 
 // SpecPath 返回 .litkit/<type-lang>/manuscript-spec.yaml 的绝对路径。

@@ -27,6 +27,7 @@ description: 学术论文叙事格式（"科研八股文"）总技能，中英�
 - 检索/引用/合规验证 → **litkit** 技能（阈值由 `litkit verify` 自动判定）
 - 语言风格、段落承重、AI 痕迹判断 → **academic-style** 技能
 - 具体阈值数字（字数区间、引用篇数）→ `manuscript-spec.yaml`（唯一事实源）
+- 临床研究方案、知情同意书 → **observational-study** 技能
 
 ## 类型路由（references/ 按文稿类型，不按语言）
 
