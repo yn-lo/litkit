@@ -102,6 +102,9 @@ func newRootCmd(d *deps) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       buildinfo.Version,
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+			warnIfTemplatesStale(cmd, d.cfg)
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.Println(cmd.UsageString())
 			return &paramError{msg: "请使用 --help 查看使用方法"}

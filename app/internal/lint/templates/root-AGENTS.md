@@ -44,6 +44,7 @@
 
 每种类型在 `.litkit/<type-lang>/` 下有独立阈值配置（`manuscript-spec.yaml`）。
 查看已注册类型：`ls .litkit/`；追加：`litkit init --type review|empirical|qualitative|book|proposal --lang zh|en`
+升级 litkit 后若命令提示项目内容落后，运行 `litkit init --refresh`（用户改过的文件默认跳过，`.env` / `verifier_models.json` 不覆盖）
 类型说明：review（综述）/ empirical（四段式实证）/ qualitative（质性研究，主题呈现）/ book（书籍专著）/ proposal（学术标书/课题申请书，中文）
 
 ## 检索策略

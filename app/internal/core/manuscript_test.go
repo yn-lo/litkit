@@ -1,12 +1,16 @@
 package core
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -603,4 +607,49 @@ func TestRestoreDraft_RejectsChangedFormatted(t *testing.T) {
 	if _, err := RestoreDraft([]byte(formatted+"x"), m); err == nil {
 		t.Fatal("投稿版改动后应拒绝还原")
 	}
+}
+
+// TestReferenceDocx_fullGridTable 内置模板须为纯黑全网格表格：六向单线边框、表头加粗，
+// 且所有样式颜色均为黑色（无彩色/灰度）。防止误用 pandoc 默认模板后表格无线或出现彩色。
+func TestReferenceDocx_fullGridTable(t *testing.T) {
+	zr, err := zip.NewReader(bytes.NewReader(referenceDocx), int64(len(referenceDocx)))
+	if err != nil {
+		t.Fatalf("内置 reference.docx 不是合法 zip：%v", err)
+	}
+	for _, f := range zr.File {
+		if f.Name != "word/styles.xml" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		styles := string(data)
+		patterns := map[string]string{
+			"表格边框定义":  `<w:tblBorders>`,
+			"顶线":      `<w:top[^>]*w:val="single"`,
+			"底线":      `<w:bottom[^>]*w:val="single"`,
+			"内部横线":    `<w:insideH[^>]*w:val="single"`,
+			"内部竖线":    `<w:insideV[^>]*w:val="single"`,
+			"黑色边框/文字": `<w:color[^>]*w:val="000000"`,
+			"表头加粗":    `<w:b\s*/>`,
+		}
+		for name, pattern := range patterns {
+			if !regexp.MustCompile(pattern).MatchString(styles) {
+				t.Errorf("表格样式应含%s（%s）", name, pattern)
+			}
+		}
+		for _, color := range regexp.MustCompile(`<w:color[^>]*>`).FindAllString(styles, -1) {
+			if !strings.Contains(color, `w:val="000000"`) || strings.Contains(color, "themeColor") {
+				t.Errorf("所有颜色必须为纯黑：%s", color)
+			}
+		}
+		return
+	}
+	t.Fatal("模板缺少 word/styles.xml")
 }

@@ -390,14 +390,14 @@ func TestEnsureGitignore_preservesExistingAndIsIdempotent(t *testing.T) {
 	if err := os.WriteFile(path, []byte("node_modules/"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	created, err := ensureGitignore(dir)
+	created, err := ensureGitignore(dir, false)
 	if err != nil {
 		t.Fatalf("ensureGitignore: %v", err)
 	}
 	if !created {
 		t.Error("首次应写入受管区块")
 	}
-	created, err = ensureGitignore(dir)
+	created, err = ensureGitignore(dir, false)
 	if err != nil {
 		t.Fatalf("ensureGitignore again: %v", err)
 	}
@@ -431,6 +431,65 @@ func TestEnsureProjectInfra_reportsDBOnlyWhenCreated(t *testing.T) {
 	}
 	if containsStr(created, dbEntry) {
 		t.Errorf("重跑不应再报告创建数据库：%v", created)
+	}
+}
+
+// TestRefreshProject_updatesManagedAndPreservesCustom init --refresh 应刷新受管区块、
+// 恢复缺失模板，并保留用户改过的技能文件。
+func TestRefreshProject_updatesManagedAndPreservesCustom(t *testing.T) {
+	dir := t.TempDir()
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+		t.Fatalf("initWorkdir: %v", err)
+	}
+
+	customSkill := filepath.Join(dir, ".agents", "skills", "litkit", "SKILL.md")
+	if err := os.WriteFile(customSkill, []byte("custom skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missingSkill := filepath.Join(dir, ".agents", "skills", "academic-style", "SKILL.md")
+	if err := os.Remove(missingSkill); err != nil {
+		t.Fatal(err)
+	}
+	oldGitignore := gitignoreMarker + "\n.env\n" + gitignoreEndMarker + "\n"
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(oldGitignore), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := refreshProject(dir, false); err != nil {
+		t.Fatalf("refreshProject: %v", err)
+	}
+
+	if data, _ := os.ReadFile(customSkill); string(data) != "custom skill" {
+		t.Errorf("用户自定义技能不应被覆盖：%q", string(data))
+	}
+	if _, err := os.Stat(missingSkill); err != nil {
+		t.Errorf("缺失的受管技能应被恢复：%v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); !strings.Contains(string(data), ".agents/") {
+		t.Errorf(".gitignore 受管区块应更新：%s", string(data))
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".litkit", "manifest.json")); err != nil {
+		t.Errorf("刷新后应生成模板清单：%v", err)
+	}
+	if managedBlocksStale(dir) {
+		t.Error("刷新后受管区块不应过期")
+	}
+}
+
+// TestManagedBlocksStale_detectsMissingBlock 缺少受管区块时应判定为过期。
+func TestManagedBlocksStale_detectsMissingBlock(t *testing.T) {
+	dir := t.TempDir()
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+		t.Fatalf("initWorkdir: %v", err)
+	}
+	if managedBlocksStale(dir) {
+		t.Fatal("新初始化项目不应过期")
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("node_modules/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !managedBlocksStale(dir) {
+		t.Fatal("缺少受管区块应判定为过期")
 	}
 }
 

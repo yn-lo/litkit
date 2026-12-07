@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 
+	"litkit/internal/buildinfo"
 	"litkit/internal/config"
 	"litkit/internal/lint"
 	"litkit/internal/storage"
@@ -94,6 +96,9 @@ const gitignoreBlock = "# >>> litkit（由 `litkit init` 生成，勿删） >>>\
 // gitignoreMarker 受管区块起始标记（存在即视为已写入，避免重复追加）。
 const gitignoreMarker = "# >>> litkit（由 `litkit init` 生成，勿删） >>>"
 
+// gitignoreEndMarker 受管区块结束标记（refresh 时按区间替换）。
+const gitignoreEndMarker = "# <<< litkit <<<"
+
 // 根 AGENTS.md 受管区块：AI 工具自动读取根 AGENTS.md，此处只放摘要与指路，
 // 完整规则地图留在 .litkit/AGENTS.md，阈值以 manuscript-spec.yaml 为准。
 const (
@@ -125,8 +130,8 @@ const (
 // --type + --lang 必填（终端下可交互输入）。
 func newInitCmd(cfg *config.Config) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "init --type review|empirical|qualitative|book|proposal --lang zh|en [--journal NAME]",
-		Short: "初始化项目（.env + .litkit/ 目录）并注册论文类型",
+		Use:   "init --type review|empirical|qualitative|book|proposal --lang zh|en [--journal NAME] | init --refresh",
+		Short: "初始化项目（.env + .litkit/ 目录）并注册论文类型；--refresh 刷新已有项目模板",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// 工作目录默认当前目录：不向父级继承，也不写其他项目。
@@ -142,9 +147,15 @@ func newInitCmd(cfg *config.Config) *cobra.Command {
 			}
 
 			force, _ := cmd.Flags().GetBool("force")
+			refresh, _ := cmd.Flags().GetBool("refresh")
 			paperType, _ := cmd.Flags().GetString("type")
 			lang, _ := cmd.Flags().GetString("lang")
 			journal, _ := cmd.Flags().GetString("journal")
+
+			// --refresh 只更新受管模板，不需要 --type/--lang。
+			if refresh {
+				return refreshProject(cfg.WorkDir, force)
+			}
 
 			// --type 和 --lang 必须指定（非终端模式下报错，终端下进入交互向导）
 			wizardRan := false
@@ -179,6 +190,7 @@ func newInitCmd(cfg *config.Config) *cobra.Command {
 		},
 	}
 	cmd.Flags().Bool("force", false, "覆盖已生成的模板文件（.env / verifier_models.json 除外，避免丢失密钥）")
+	cmd.Flags().Bool("refresh", false, "刷新已有项目的受管模板（无需 --type/--lang；.env / verifier_models.json 不覆盖）")
 	cmd.Flags().String("type", lint.PaperTypeEmpirical, fmt.Sprintf("论文类型：%s", lint.PaperTypesLabel()))
 	cmd.Flags().String("lang", defaultLang(cfg), "撰写语言：zh | en（默认 LITKIT_LANG）")
 	cmd.Flags().String("journal", "", "目标期刊名称（写入 spec，影响引用格式默认值）")
@@ -208,9 +220,53 @@ func initWorkdir(dir string, force bool, paperType, lang, journal string) error 
 	}
 	created = append(created, typeCreated...)
 
+	// 记录模板基线，供后续命令检测项目内容是否落后于当前二进制。
+	if err := lint.SyncManifest(dir, buildinfo.Version, force); err != nil {
+		return err
+	}
+
 	return printJSON(map[string]any{
 		"workDir": dir,
 		"created": created,
+	})
+}
+
+// refreshProject 刷新已有项目的受管模板（litkit init --refresh）：
+// 只更新可安全覆盖的文件；.env / verifier_models.json 永不覆盖；
+// 用户改过的模板文件默认跳过（--force 才覆盖）。
+func refreshProject(dir string, force bool) error {
+	if !dirExists(filepath.Join(dir, lint.LitkitDir)) {
+		return &paramError{msg: "init --refresh: 项目尚未初始化（缺少 .litkit/），请先运行 litkit init"}
+	}
+	updated := []string{}
+	infra, err := lint.InitProjectInfra(dir)
+	if err != nil {
+		return err
+	}
+	updated = append(updated, infra...)
+
+	res, err := lint.RefreshTemplates(dir, buildinfo.Version, force)
+	if err != nil {
+		return err
+	}
+	updated = append(updated, res.Updated...)
+
+	if ok, err := ensureGitignore(dir, true); err != nil {
+		return err
+	} else if ok {
+		updated = append(updated, ".gitignore")
+	}
+	if ok, err := ensureRootAGENTS(dir, true); err != nil {
+		return err
+	} else if ok {
+		updated = append(updated, "AGENTS.md")
+	}
+
+	sort.Strings(updated)
+	return printJSON(map[string]any{
+		"workDir": dir,
+		"updated": updated,
+		"skipped": res.Skipped,
 	})
 }
 
@@ -232,7 +288,7 @@ func ensureProjectInfra(dir string, force bool) ([]string, error) {
 	}
 
 	// .gitignore 受管区块：避免 .env（密钥）/ 本地库 / 产物被提交
-	if ok, err := ensureGitignore(dir); err != nil {
+	if ok, err := ensureGitignore(dir, force); err != nil {
 		return nil, err
 	} else if ok {
 		created = append(created, ".gitignore")
@@ -326,19 +382,33 @@ func ensureRootAGENTS(dir string, force bool) (bool, error) {
 	return true, os.WriteFile(path, []byte(updated), initFilePerm)
 }
 
-// ensureGitignore 在项目 .gitignore 追加 litkit 受管区块；已存在区块时跳过。
-// 保留用户原有内容（可能是其他工具的忽略规则）。返回是否写入。
-func ensureGitignore(dir string) (bool, error) {
+// ensureGitignore 在项目 .gitignore 维护 litkit 受管区块。
+// 已存在区块时仅在 force 下按标记区间替换；保留用户原有内容。返回是否写入。
+func ensureGitignore(dir string, force bool) (bool, error) {
 	path := filepath.Join(dir, ".gitignore")
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return false, fmt.Errorf("init: read %s: %w", path, err)
 	}
-	if strings.Contains(string(data), gitignoreMarker) {
-		return false, nil
+	content := string(data)
+	if begin := strings.Index(content, gitignoreMarker); begin >= 0 {
+		if !force {
+			return false, nil
+		}
+		rest := content[begin:]
+		relEnd := strings.Index(rest, gitignoreEndMarker)
+		if relEnd < 0 {
+			return false, nil
+		}
+		end := begin + relEnd + len(gitignoreEndMarker)
+		updated := content[:begin] + strings.TrimSuffix(gitignoreBlock, "\n") + content[end:]
+		if updated == content {
+			return false, nil
+		}
+		return true, os.WriteFile(path, []byte(updated), initFilePerm)
 	}
 	prefix := ""
-	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
+	if len(content) > 0 && !strings.HasSuffix(content, "\n") {
 		prefix = "\n"
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, initFilePerm)

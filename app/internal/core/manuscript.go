@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -791,11 +792,31 @@ func rollbackOutputs(staged []stagedOutput) {
 	}
 }
 
+//go:embed assets/reference.docx
+var referenceDocx []byte
+
 // PandocToDocx 调用 pandoc 将 markdown 转为 docx（FR-REF-11）。
-// 可执行文件固定为 pandoc，参数为本地文件路径；调用方负责 LookPath 预检与降级提示。
+// 使用内置 reference.docx 模板：黑色全网格表格、表头加粗，全文纯黑（中文宋体/英文 Times New Roman）；
+// 同时禁用语法高亮，避免 pandoc 注入彩色代码样式。可执行文件固定为 pandoc，参数为本地文件路径；
+// 调用方负责 LookPath 预检与降级提示。
 func PandocToDocx(src, dst string) error {
+	ref, err := os.CreateTemp("", "litkit-reference-*.docx")
+	if err != nil {
+		return fmt.Errorf("pandoc: create reference doc: %w", err)
+	}
+	refPath := ref.Name()
+	defer func() {
+		_ = ref.Close()
+		_ = os.Remove(refPath)
+	}()
+	if _, err := ref.Write(referenceDocx); err != nil {
+		return fmt.Errorf("pandoc: write reference doc: %w", err)
+	}
+	if err := ref.Close(); err != nil {
+		return fmt.Errorf("pandoc: close reference doc: %w", err)
+	}
 	// #nosec G204 -- 可执行文件固定为 pandoc，参数为本地文件路径，无 shell 注入面。
-	cmd := exec.Command("pandoc", src, "-o", dst)
+	cmd := exec.Command("pandoc", src, "--no-highlight", "--reference-doc", refPath, "-o", dst)
 	// 子进程不继承 LITKIT_* 配置（其中可能含 API key），避免密钥外泄给 pandoc。
 	cmd.Env = envWithoutLitkit(os.Environ())
 	out, err := cmd.CombinedOutput()

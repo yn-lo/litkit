@@ -54,11 +54,13 @@ litkit search <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since 
 
 ```
 litkit init --type review|empirical|qualitative|book|proposal --lang zh|en [--force] [--journal NAME]
+litkit init --refresh [--force]
 ```
 
 | 参数 | 说明 | 默认 |
 |---|---|---|
-| `--force` | 覆盖已生成的模板文件（`.env` / `.litkit/verifier_models.json` **永不覆盖**，避免丢失本地配置与模型清单） | 关 |
+| `--force` | 覆盖已生成的模板文件（`.env` / `.litkit/verifier_models.json` **永不覆盖**，避免丢失本地配置与模型清单）；配合 `--refresh` 时连用户改过的技能/spec 也覆盖 | 关 |
+| `--refresh` | 刷新已有项目的受管模板（`.litkit/AGENTS.md`、`.agents/skills/**`、各类型 `manuscript-spec.yaml`、根 AGENTS.md / `.gitignore` 受管区块），无需 `--type/--lang`；用户改过的文件默认跳过并标记，`.env` / `verifier_models.json` 永不覆盖 | 关 |
 | `--type` | 论文类型：`review`（综述）\| `empirical`（四段式实证）\| `qualitative`（质性研究，主题呈现）\| `book`（书籍，中文编校细则）\| `proposal`（标书）；非终端模式必填 | 终端向导 |
 | `--lang` | 撰写语言；非终端模式必填 | 终端向导 |
 | `--journal` | 目标期刊名称（写入 spec 的 `journal` 字段；当前仅留档，暂无规则读取） | 空 |
@@ -68,6 +70,8 @@ litkit init --type review|empirical|qualitative|book|proposal --lang zh|en [--fo
 > 在项目根 `AGENTS.md` 注入 litkit 受管区块（`<!-- >>> litkit >>> -->` 标记，保留用户内容；`--force` 刷新区块），
 > 并在 `.gitignore` 追加 litkit 受管区块（`.env`、`.litkit/`、`.agents/`、`outputs/`、`downloads/`）。
 > 已存在文件默认不覆盖；`--force` 刷新模板，但 `.env` 与 `verifier_models.json` 永不覆盖。换新工作目录 → `litkit init`。
+> `init` 会写 `.litkit/manifest.json` 记录模板指纹与项目文件基线。`verify` / `manuscript` / `fix` / `rules`
+> 启动时若发现项目内容落后于当前二进制，仅向 stderr 提示 `litkit init --refresh`，不阻断执行。
 > 撰写硬性规定即 `manuscript-spec.yaml` 顶部注释（单一事实源），`AGENTS.md` 只是指向它的地图，
 > 故改 yaml 阈值后无需重新渲染任何文件。
 > 交互式向导：旗标未显式传值且 stdin 是终端时，进入问答。
@@ -116,7 +120,7 @@ litkit manuscript <draft.md> [--lang zh|en] [-s style] [--preview] [--docx] [-o 
 | `--lang` | 写作语言模式 | zh（`LITKIT_LANG`） |
 | `-s, --style` | 引用样式：`gb7714-2025` / `apa` / `ieee` / `.csl` 路径 / `WORK_DIR/styles/<name>.csl` | 按 lang |
 | `--preview` | 生成**校对版** md（与投稿版并存）：正文用自描述标记（`[@doi:{DOI} — 标题]`；无 DOI 用 `[@标题]`），文末附核对清单；**不经过 CSL 引擎**，仅供人工核对，不用于投稿 | 关 |
-| `--docx` | 生成 Word（需 Pandoc） | 关 |
+| `--docx` | 生成 Word（需 Pandoc；内置纯黑全网格表格模板，禁用语法高亮） | 关 |
 | `-o, --output-dir` | 输出目录（默认 WORK_DIR/outputs） | WORK_DIR/outputs |
 
 产物：`{base}_{ts}.md`（正文 + 文末参考文献列表）+ `{base}_{ts}.bib` + `{base}_{ts}.ris` + `{base}_{ts}.restore.json`（草稿还原映射）+（可选）`{base}_{ts}.docx`；`--preview` 时额外产出 `{base}_{ts}.preview.md`。`ts` 为时间戳（精确到毫秒，统一格式 `20060102_150405_000`），`base` 为输入文件名去除扩展名。所有产物共用一个时间戳。
