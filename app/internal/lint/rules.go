@@ -287,6 +287,31 @@ func headingLevel(trimmed string) (level int, num string, text string) {
 // isHeading 判断（已 trim 的）行是否为标题行。
 func isHeading(trimmed string) bool { return strings.HasPrefix(trimmed, "#") }
 
+// isMainTitle 判断标题行是否为论文主标题：一级标题且无编号。
+// 主标题是全文唯一的一级无编号标题；摘要/章节标题或带编号标题不满足该条件。
+// 编号须后接分隔符（空格/点/顿号），避免把 “3D Printing” 这类数字开头的标题误判为编号标题。
+func isMainTitle(trimmed string) bool {
+	hashes := 0
+	for hashes < len(trimmed) && trimmed[hashes] == '#' {
+		hashes++
+	}
+	if hashes != 1 {
+		return false
+	}
+	rest := strings.TrimSpace(trimmed[hashes:])
+	if rest == "" {
+		return false
+	}
+	if m := headingNumRe.FindString(rest); m != "" {
+		tail := rest[len(m):]
+		if tail == "" || tail[0] == ' ' || tail[0] == '\t' ||
+			strings.HasPrefix(tail, ".") || strings.HasPrefix(tail, "、") {
+			return false
+		}
+	}
+	return true
+}
+
 // --- A 类规则 ---
 
 // checkR01 全文中文：Body 英文单词占比（排除术语括注）>40% 违规。
@@ -1171,11 +1196,15 @@ func checkR61(src *Source, _ *ManuscriptSpec) []Violation {
 }
 
 // checkR71 标题冒号：标题行含 ： 或 : 违规。
-func checkR71(src *Source, _ *ManuscriptSpec) []Violation {
+// 英文主标题（一级且无编号，如 "Title: Subtitle"）惯例允许冒号，其余标题仍检查。
+func checkR71(src *Source, spec *ManuscriptSpec) []Violation {
 	var vs []Violation
 	for i, ln := range src.Body {
 		t := strings.TrimSpace(ln)
 		if !isHeading(t) {
+			continue
+		}
+		if spec != nil && spec.Lang == LangEN && isMainTitle(t) {
 			continue
 		}
 		if strings.Contains(t, "：") || strings.Contains(t, ":") {
@@ -1688,18 +1717,26 @@ func longestRepeats(cands []repeatCand) []repeatCand {
 
 // checkR410 重复句段：正文任意连续 ≥spec.repeat_min_len 字片段出现 ≥2 次判潜在冗余（S 类）。
 // 只报最长重复段：某片段每次出现均包含于更长重复段的出现内时不单独报，避免同段碎片刷屏。
+// 摘要与参考文献不参与：摘要需高度凝练地复述全文结论，与正文的呼应不算冗余；
+// 参考文献段由 ParseSource 排除（含编号/别名标题）。
 // 违规文案列出各次出现的行号，AI 据此定位（片段不足一行时给行区间）。
 func checkR410(src *Source, spec *ManuscriptSpec) []Violation {
 	minLen := spec.RepeatLen()
 	if minLen < 2 {
 		minLen = 2 // 1-gram 分组爆炸且无判冗余意义，钳到 2
 	}
-	// 拼接正文（去标题/空行），lineOf 记录每个字符位置对应的原始行号
+	// 拼接正文（去标题/空行、跳过摘要与参考文献），lineOf 记录每个字符位置对应的原始行号
 	var text []rune
 	var lineOf []int
+	inAbstract := false
 	for i, ln := range src.Body {
 		t := strings.TrimSpace(ln)
-		if t == "" || isHeading(t) {
+		if isHeading(t) {
+			_, _, title := headingLevel(t)
+			inAbstract = isAbstractHeading(title)
+			continue
+		}
+		if t == "" || inAbstract {
 			continue
 		}
 		for _, r := range t {

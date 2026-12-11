@@ -112,6 +112,20 @@ func TestFix_R71_HeadingColon(t *testing.T) {
 	}
 }
 
+func TestFix_R71_EnglishMainTitleColonKept(t *testing.T) {
+	spec := &ManuscriptSpec{Lang: LangEN}
+	got, rep := ApplyFixes("# Precision Medicine: A New Era\n\n## Methods: Design\n", spec, FixableRules())
+	if !strings.Contains(got, "# Precision Medicine: A New Era") {
+		t.Errorf("英文主标题冒号应保留，got %q", got)
+	}
+	if !strings.Contains(got, "## Methods Design") {
+		t.Errorf("其他标题冒号应删除，got %q", got)
+	}
+	if rep.Applied["R7.1"] != 1 {
+		t.Errorf("仅非主标题应修正 1 行，got %v", rep.Applied)
+	}
+}
+
 func TestFix_R12_HeadingEndPunct(t *testing.T) {
 	got, _ := fixContent("# 结果。\n")
 	if !strings.Contains(got, "# 结果\n") {

@@ -155,9 +155,10 @@ func fixR14(line string, _ *ManuscriptSpec) (string, bool) {
 	return out, out != line
 }
 
-// fixR71 删除标题中的冒号（R7.1）。
-func fixR71(line string, _ *ManuscriptSpec) (string, bool) {
-	if !isHeading(strings.TrimSpace(line)) {
+// fixR71 删除标题中的冒号（R7.1）。英文主标题允许冒号，与 checkR71 口径一致。
+func fixR71(line string, spec *ManuscriptSpec) (string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if !isHeading(trimmed) || (spec != nil && spec.Lang == LangEN && isMainTitle(trimmed)) {
 		return line, false
 	}
 	out := strings.ReplaceAll(line, "：", "")

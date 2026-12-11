@@ -20,16 +20,17 @@ type Source struct {
 
 // isRefsHeading 仅识别规范的参考文献标题及有限别名，避免把
 // “References to methods”等普通章节误判为参考文献段。
+// 标题可带编号与末尾标点（如 “## 6. 参考文献”），先剥离再比对。
 func isRefsHeading(trimmed string) bool {
 	if !strings.HasPrefix(trimmed, "#") {
 		return false
 	}
 	_, _, text := headingLevel(trimmed)
-	title := strings.ToLower(strings.TrimSpace(strings.Trim(text, "：:")))
+	title := strings.ToLower(strings.TrimSpace(strings.Trim(text, "：:.、 ")))
 	title = strings.NewReplacer("（", "(", "）", ")", " ", "").Replace(title)
 	switch title {
 	case "参考文献", "主要参考文献", "参考文献(references)", "主要参考文献(references)", "参考资料",
-		"references", "referencelist", "bibliography", "workscited":
+		"references", "reference", "referencelist", "bibliography", "workscited":
 		return true
 	default:
 		return false
