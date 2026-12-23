@@ -8,9 +8,9 @@ An academic writing toolkit for Chinese researchers: cross-source search, standa
 
 litkit is a Go-based paper toolkit (Go 1.26 / cobra / SQLite) with a CLI-only interface, **designed for nursing and clinical medical research** — covering the full workflow from literature search and library management to data statistics and writing. Medical students can use it too; wet-lab basic-science disciplines (e.g., biochemistry) are out of scope. Built for AI agents and command-line users:
 
-- **Cross-source search**: concurrent search + dedup across arxiv / PubMed / bioRxiv / medRxiv / Semantic Scholar / OpenAlex / Crossref / DOAJ; abstract-only workflow (no PDF download, no full-text extraction); `crossref`/`doaj` add Chinese-language retrieval.
+- **Cross-source search**: concurrent search + dedup across arxiv / PubMed / bioRxiv / medRxiv / Semantic Scholar / OpenAlex / Crossref / DOAJ; search uses abstracts by default; `crossref`/`doaj` add Chinese-language retrieval.
 - **Library ingestion**: resolve metadata by DOI / PMID / arXiv / title; `lib add --doi` resolves and stores; local SQLite library management.
-- **Full-text fetch**: by citeKey / DOI — Unpaywall OA first → Sci-Hub fallback; PDF saved to disk + full text cached (zero network on re-fetch).
+- **Full-text fetch**: by citeKey / DOI — Unpaywall OA first → optional Sci-Hub fallback; PDF saved to disk + full text cached (zero network on re-fetch).
 - **Standards-compliant citations**: CSL rendering (embedded citeproc-js); built-in GB/T 7714—2025 / APA / IEEE, custom `.csl` supported; export BibTeX / RIS / text.
 - **Manuscript typesetting**: resolves `[@citeKey]` placeholders via the selected CSL style; `--preview` produces an independent debug/draft view, `--docx` converts to Word.
 - **Compliance gate**: mechanical rule checks (language / structure / statistics / punctuation / citations / prose / word counts) across three `verify` modes; `fix` auto-corrects the fixable ones.
@@ -21,9 +21,15 @@ litkit is a Go-based paper toolkit (Go 1.26 / cobra / SQLite) with a CLI-only in
 
 - **AI-first, noise-reduced**: interface design optimizes for low context noise above all.
 - **CLI-only interface**: every feature is reachable through CLI commands.
-- **Abstract-only workflow**: sources must provide abstracts; papers without abstracts are filtered by default; no PDF download, no full-text extraction.
+- **Abstracts by default**. Search filters out papers without abstracts unless explicitly included. PDF download and extraction are available through `fetch`.
 - **Free-first**: all sources are public open APIs; no mandatory API keys; keys live in `.env` (gitignored), never hardcoded.
 - **Interface sync**: every new CLI feature is mirrored in the API docs api.md.
+
+## Defaults and opt-ins
+
+Search and import require abstracts by default. `search --keep-no-abstract` displays missing-abstract results without saving those entries. Use `--allow-no-abstract` with `search`, `lib add` or `manuscript` to allow saving them. Only `fetch` retrieves full text. Mark supplied abstracts as `original`, `manual` (default) or `ai` via `abstractSource`. Missing and AI-generated abstracts are excluded from scoring.
+
+Use `search --record query.json` to save a new search record. `verify --strict` returns 1 when manual review is needed. `manuscript --strict` returns 1 without writing files on unresolved references. Global `--json-errors` emits command errors as JSON on stderr.
 
 ## Features
 
@@ -32,7 +38,7 @@ litkit is a Go-based paper toolkit (Go 1.26 / cobra / SQLite) with a CLI-only in
 | Cross-source search    | 8 sources, concurrent + dedup;`-s` filter / `-n` per-source count / `--mode tiab\|full` / `--years N` / `--since YEAR` / `-y YEAR` / `--exclude` |
 | Source list            | `sources` lists the registered search sources and their rate limits                                                       |
 | Metadata lookup        | `metadata doi\|pmid\|arxiv\|title <id>` (query only); `lib add --doi <DOI>` resolve and store                            |
-| Full-text fetch        | `fetch <citeKey\|doi>`: Unpaywall OA → Sci-Hub fallback; PDF to disk + full-text cache (zero network on re-fetch)         |
+| Full-text fetch        | `fetch <citeKey\|doi>`: Unpaywall OA → optional Sci-Hub fallback; PDF to disk + full-text cache (zero network on re-fetch)         |
 | Citations              | `export <papers.json> -f bibtex\|ris\|text`; CSL styles GB/T 7714—2025 / APA / IEEE / custom `.csl`                       |
 | Manuscript typesetting | `manuscript <draft.md> [-s style]`: `[@citeKey]` → `[1]`/`(Author, Year)`; `--preview` / `--docx` / `-o`                   |
 | Style management       | `styles list\|show\|export`; user styles in `WORK_DIR/styles/*.csl`                                                        |
@@ -66,7 +72,7 @@ All configuration is read from the `.env` in the current directory (customizable
 | `LITKIT_DEFAULT_MAX_RESULTS` / `LITKIT_DEFAULT_RECENT_YEARS` / `LITKIT_DEFAULT_SEARCH_MODE` / `LITKIT_SEARCH_TIMEOUT_MS` | Optional; search defaults: per-source count (5) / recent years (3) / search mode (tiab) / search timeout |
 | `LITKIT_SEARCH_SOURCES` / `LITKIT_SEARCH_EXCLUDE_SOURCES` | Optional; default source allowlist / exclusions (comma-separated; overridden by explicit `-s`, unknown names warn and are ignored) |
 | `LITKIT_UNPAYWALL_EMAIL`                           | Optional; Unpaywall requires an email (OA channel is skipped without it)              |
-| `LITKIT_SCI_HUB_URL` / `LITKIT_FETCH_DOWNLOAD_DIR` | Optional; Sci-Hub mirror (default sci-hub.se) / PDF download directory (default `WORK_DIR/downloads`) |
+| `LITKIT_SCI_HUB_URL` / `LITKIT_FETCH_DOWNLOAD_DIR` | Optional; Sci-Hub mirror (disabled unless configured) / PDF download directory (default `WORK_DIR/downloads`) |
 | `LITKIT_LLM_API_KEY` / `LITKIT_LLM_BASE_URL` / `LITKIT_LLM_TIMEOUT_MS` | Optional; LLM citation-scoring credentials, endpoint and per-call timeout (default 30000 ms). API keys must come from environment variables; plaintext `api_key` in `.litkit/verifier_models.json` is rejected. `LITKIT_LLM_API_KEY_<MODEL_ID_UPPERCASE>` overrides the global value per model |
 
 See [`app/.env.example`](app/.env.example) for the full list with inline comments.
@@ -99,6 +105,10 @@ cd app && go build -o litkit ./cmd/litkit
 
 ## Quick Start
 
+Use `litkit spec show`, `litkit spec validate` and `litkit spec diff` to inspect the active writing requirements. Preview updates with `litkit init --refresh --dry-run`. Local template edits are preserved by default.
+
+For example, `litkit init --type empirical --lang en --subtype cohort --study-facts` adds an optional research facts file. The journal name is metadata. Manuscripts and text exports use `-s` first, then `citation.style`. Book and proposal templates currently support Chinese only.
+
 > First time here? `QUICKSTART.txt` (Chinese, plain text) is a step-by-step guide for beginners; it ships with the installer and release archives.
 
 ```powershell
@@ -106,7 +116,7 @@ cd app && go build -o litkit ./cmd/litkit
 litkit init                                            # 1. Interactive wizard (work dir / type / language / journal); creates project .env + .litkit/
 litkit search "retrieval augmented generation" -n 3    # 2. Cross-source search (JSON out)
 litkit lib add --doi 10.5555/3295222.3295349           # 3. Resolve DOI and store
-litkit fetch <citeKey>                                 # 4. Fetch full text (Unpaywall → Sci-Hub)
+litkit fetch <citeKey>                                 # 4. Fetch full text (Unpaywall → optional Sci-Hub)
 litkit manuscript draft.md --lang zh                   # 5. Typeset manuscript ([@citeKey] → [1][2])
 litkit manuscript draft.md --preview                   # 5b. Preview copy for human review
 litkit lint init --type empirical --lang zh            # 6. Scaffold writing constraints (for an existing work dir)

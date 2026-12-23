@@ -230,9 +230,10 @@ func TestPubmedSource_Search_endToEnd(t *testing.T) {
 }
 
 func TestPubmedSource_Search_yearServerSideFilter(t *testing.T) {
-	var capturedMindate, capturedMaxdate string
+	var capturedMindate, capturedMaxdate, order string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "esearch") {
+			order = r.URL.Query().Get("sort")
 			capturedMindate = r.URL.Query().Get("mindate")
 			capturedMaxdate = r.URL.Query().Get("maxdate")
 			_, _ = w.Write([]byte(pubmedESearchSample))
@@ -249,6 +250,9 @@ func TestPubmedSource_Search_yearServerSideFilter(t *testing.T) {
 	_, err := src.Search(context.Background(), "x", SearchOptions{MaxResults: 1, Year: 2023})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
+	}
+	if order != "relevance" {
+		t.Errorf("精确年份检索排序 %q", order)
 	}
 	if capturedMindate != "2023" || capturedMaxdate != "2023" {
 		t.Errorf("year=2023 应转换为 mindate/maxdate=2023，got mindate=%s maxdate=%s", capturedMindate, capturedMaxdate)

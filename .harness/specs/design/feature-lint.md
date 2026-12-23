@@ -12,14 +12,14 @@ owner: litkit-core
 
 为 AI 撰写论文提供「事前指导 + 事后验证」双层的撰写 harness：
 `litkit init` 生成宿主工作目录的 `.litkit/`（使用地图 + 阈值配置）与 `.agents/skills/`（技能包），
-**撰写硬性规定即 `manuscript-spec.yaml` 顶部注释**（单一事实源，AI 必读）；
+**项目字段见 `manuscript-spec.yaml`**（注释仅解释，`spec show` 查看生效值）；
 成稿后 `litkit verify` 按规则集机械化验证（事后兜底），输出"问题/修复/规则编号"三要素。
 
 ## 范围
 
 ### 包含
 - `litkit init`：生成 `.litkit/`（AGENTS.md 使用地图 / verifier_models.json / litkit.db）
-  与 `.agents/skills/`（litkit、academic-style、manuscript-format），并按 `--type`/`--lang`
+  与 `.agents/skills/`（litkit、academic-style、manuscript-format、citation-audit、observational-study），并按 `--type`/`--lang`
   生成 `.litkit/<type-lang>/manuscript-spec.yaml`（FR-LINT-01）
   - `--type review|empirical|qualitative|book|proposal` 论文类型 preset（阈值切换，规则代码零差异）
   - `--lang zh|en` 撰写语言
@@ -61,18 +61,18 @@ owner: litkit-core
 
 ### templates（go:embed 编译进二进制）
 `internal/lint/templates/`：root-AGENTS.md（使用地图）、`<type-lang>/manuscript-spec.yaml`
-（各类型阈值 + 撰写硬性规定注释）、verifier_models.json、
+（各类型阈值、规则等级与写作偏好）、verifier_models.json、
 skills/（litkit + references、academic-style、manuscript-format + references）。
 
 ### 入口层
-`litkit init`（--type/--lang/--journal/--force）+ `litkit verify`（--lang/--mode/--rule/--skip）。
+`litkit init` 支持类型、语言、子类型、期刊留档、可选研究事实表和刷新预览。用 `litkit spec show|validate|diff` 检查配置，用 `litkit verify` 核对稿件。
 
 ## 关键规则/约束
 
 - **`.litkit/` 独立于 litkit 自身开发约束 `.harness/`**：宿主论文项目用 `.litkit/`，统一命名空间
 - **规则代码单套，按 langs 过滤**：不设 zh/en 两套系统；每条规则声明 langs，`--lang zh|en|zh,en` 启用
 - **论文类型 = preset 阈值切换**：manuscript-spec.yaml 换阈值与章节清单，规则代码零差异
-- **事前指导 = spec yaml 顶部注释**：精简祈使句（非 yaml 数据复制），AGENTS.md 与技能文档只指向它；
+- **事前指导**由规范字段和按需读取的技能提供，AGENTS.md 用于导航；
   AI 写稿时遵守，事后 verify 兜底
 - **单一事实源，无同步步骤**：改 yaml 阈值立即生效（不隐式覆盖用户手改），不存在需重新渲染的下游文件
 - 验证方法三分类：A 自动 / S 半自动 / M 人工（FR-LINT-04）；M 类由 verify 的 `manualChecklist` 输出，不自动判 fail

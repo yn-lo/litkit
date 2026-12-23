@@ -13,14 +13,16 @@ import "strings"
 // venue/docType/citations 三个短字段是选文信号（顶刊 vs 预印本、被引量），
 // 每个仅占几个 token，却比读完整摘要更能判断证据分量。
 type PaperSummary struct {
-	CiteKey     string `json:"citeKey"`             // 引用句柄（写 [@Kxq]）
-	Title       string `json:"title"`               // 相关性判断主信号
-	FirstAuthor string `json:"firstAuthor"`         // "Family Given" 格式；空串表示未知
-	Year        int    `json:"year"`                // 相关性 + 默认排序依据；0 表示未知
-	Venue       string `json:"venue,omitempty"`     // 期刊/会议名（区分顶刊与机构仓储）
-	DocType     string `json:"docType,omitempty"`   // article/preprint/...（区分同行评审与预印本）
-	Citations   int    `json:"citations,omitempty"` // 源提供的被引数（证据分量参考）
-	Abstract    string `json:"abstract,omitempty"`  // 相关性判断次信号
+	PublishedDOI   string `json:"publishedDoi,omitempty"`
+	AbstractSource string `json:"abstractSource,omitempty"`
+	CiteKey        string `json:"citeKey"`             // 引用句柄（写 [@Kxq]）
+	Title          string `json:"title"`               // 相关性判断主信号
+	FirstAuthor    string `json:"firstAuthor"`         // "Family Given" 格式；空串表示未知
+	Year           int    `json:"year"`                // 相关性 + 默认排序依据；0 表示未知
+	Venue          string `json:"venue,omitempty"`     // 期刊/会议名（区分顶刊与机构仓储）
+	DocType        string `json:"docType,omitempty"`   // article/preprint/...（区分同行评审与预印本）
+	Citations      int    `json:"citations,omitempty"` // 源提供的被引数（证据分量参考）
+	Abstract       string `json:"abstract,omitempty"`  // 相关性判断次信号
 }
 
 // FirstAuthor 按 "Family Given" 格式返回第一作者；空作者列表返回空串。
@@ -45,15 +47,21 @@ func (p Paper) FirstAuthor() string {
 
 // Summarize 将 Paper 转为精简视图（FR-IFACE-04）。
 func (p Paper) Summarize() PaperSummary {
+	source := ""
+	if p.Source == "manual" || p.AbstractSource == "ai" || p.AbstractSource == "manual" {
+		source = p.AbstractSource
+	}
 	return PaperSummary{
-		CiteKey:     p.CiteKey,
-		Title:       p.Title,
-		FirstAuthor: p.FirstAuthor(),
-		Year:        p.Year,
-		Venue:       p.Venue,
-		DocType:     p.DocType,
-		Citations:   p.Citations,
-		Abstract:    p.Abstract,
+		PublishedDOI:   p.PublishedDOI,
+		AbstractSource: source,
+		CiteKey:        p.CiteKey,
+		Title:          p.Title,
+		FirstAuthor:    p.FirstAuthor(),
+		Year:           p.Year,
+		Venue:          p.Venue,
+		DocType:        p.DocType,
+		Citations:      p.Citations,
+		Abstract:       p.Abstract,
 	}
 }
 

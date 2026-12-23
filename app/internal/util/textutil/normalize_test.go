@@ -1,6 +1,9 @@
 package textutil
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestNormalizeTitle(t *testing.T) {
 	cases := []struct {
@@ -28,5 +31,21 @@ func TestNormalizeTitle_deterministic(t *testing.T) {
 	b := NormalizeTitle("graph neural networks")
 	if a != b {
 		t.Fatalf("同一标题不同呈现应产生同键： %q != %q", a, b)
+	}
+}
+
+func TestCitationTokens(t *testing.T) {
+	inner := " AAA, BbB , TITLE:Smith, John "
+	if got := CitationTokens(inner); !slices.Equal(got, []string{"AAA", "BbB", "TITLE:Smith, John"}) {
+		t.Fatal(got)
+	}
+	if got := CiteKeys(inner); !slices.Equal(got, []string{"AAA", "BbB"}) {
+		t.Fatal(got)
+	}
+	if got := CiteKeys("DOI:10.1/id,2"); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if got := CiteKeys("AAA, bbb "); len(got) != 2 {
+		t.Fatal(got)
 	}
 }

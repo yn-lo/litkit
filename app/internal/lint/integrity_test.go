@@ -361,3 +361,14 @@ func TestRunFilesWithStore_RetractionPromotesToFix(t *testing.T) {
 	}
 	_ = keys
 }
+
+func TestReviewPendingIdentifiers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "doc.md")
+	if err := os.WriteFile(path, []byte("正文[@doi:10.1/x]。"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := RunFilesWithStoreContext(t.Context(), []string{path}, DefaultSpec(), Options{Lang: "zh", Mode: ModeFinal, Only: []string{ruleCiteExists, ruleRetracted}}, newTestStore(t), fakeResolver{})
+	if err != nil || rep.Passed || rep.ExitHint != exitManualReview || rep.Retractions == nil || rep.Retractions.Skipped != 1 {
+		t.Fatalf("unverified: %+v %v", rep, err)
+	}
+}

@@ -5,9 +5,12 @@
 package lint
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"math"
 	"os"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -34,15 +37,44 @@ const (
 	LangEN = "en"
 )
 
-// 标题默认阈值（mnd：避免魔法值）。
+// SpecVersion 是初始化模板版本，旧项目未写入版本时按 1 处理。
+const SpecVersion = 2
+
+// AbstractPolicy 区分草稿、终稿的摘要要求与写作建议。
+type AbstractPolicy struct {
+	Draft      string `yaml:"draft"`
+	Final      string `yaml:"final"`
+	Structured bool   `yaml:"structured"` // 写作指导，结构按期刊决定
+}
+
+// 规则等级适用于自动检查与人工复核。
+const (
+	LevelWarning = "warning"
+	LevelError   = "error"
+	LevelOff     = "off"
+)
+
+var subtypes = map[string][]string{
+	PaperTypeReview:      {"narrative", "scoping", "systematic", "meta_analysis"},
+	PaperTypeEmpirical:   {"cross_sectional", "cohort", "case_control", "randomized_trial"},
+	PaperTypeQualitative: {"phenomenology", "grounded_theory", "thematic_analysis"},
+}
 
 // ManuscriptSpec 撰写规范配置（.litkit/<type>/manuscript-spec.yaml）。
 // 用户可手动修改；AI 直接读取此文件，无需额外步骤。
 type ManuscriptSpec struct {
-	PaperType string   `yaml:"paper_type"` // review | empirical | qualitative | book | proposal
-	Lang      string   `yaml:"lang"`       // zh | en
-	Journal   string   `yaml:"journal"`    // 目标期刊（写入留档；当前无规则读取）
-	Sections  []string `yaml:"sections"`   // 当前论文类型的章节清单
+	Version     int               `yaml:"spec_version"`
+	Subtype     string            `yaml:"subtype"`
+	Abstract    AbstractPolicy    `yaml:"abstract"`
+	RuleLevels  map[string]string `yaml:"rule_levels"`
+	Writing     map[string]string `yaml:"writing"` // 仅给写作者的偏好
+	Extensions  map[string]any    `yaml:"extensions"`
+	BoastPreset string            `yaml:"boast_preset"`
+	BoastExempt []string          `yaml:"boast_exempt"`
+	PaperType   string            `yaml:"paper_type"` // review | empirical | qualitative | book | proposal
+	Lang        string            `yaml:"lang"`       // zh | en
+	Journal     string            `yaml:"journal"`    // 目标期刊（写入留档；当前无规则读取）
+	Sections    []string          `yaml:"sections"`   // 当前论文类型的章节清单
 	// CitationMode 引用模式：inline（默认，正文内联引用）| endnote（正文不内联，文末参考文献）。
 	CitationMode string `yaml:"citation_mode"`
 	// SectionLimits 每节字数区间（R10.2）：键为 section 名，值为 [min, max]；
@@ -51,7 +83,7 @@ type ManuscriptSpec struct {
 	WordCount     WordCounts        `yaml:"word_counts"`
 	Citation      CitationSpec      `yaml:"citation"`
 	Heading       HeadingLimits     `yaml:"heading"`
-	BoastWords    []string          `yaml:"boast_words"` // 自我夸大/AI痕迹禁用词表（空=使用默认词表）
+	BoastWords    []string          `yaml:"boast_words,omitempty"` // 自定义词表，显式列表覆盖内置词表
 	// BookTopLevel 书籍文件顶层标题级别（仅 book 生效）：auto|book|chapter|section。
 	// auto（默认）自动兼容整本书/单章/单节文件；book 强制首标题为书名。
 	BookTopLevel string `yaml:"book_top_level"`
@@ -105,6 +137,14 @@ type CitationSpec struct {
 	SelfCitationAuthors []string `yaml:"self_citation_authors"`
 	// SelfCitationMaxRatio 自引比例上限（R5.9），0/缺省=0.15。
 	SelfCitationMaxRatio float64 `yaml:"self_citation_max_ratio"`
+}
+
+// CiteRunLimit 返回 R5.3 连续引用上限。
+func (c CitationSpec) CiteRunLimit() int {
+	if c.RunLimit > 0 {
+		return c.RunLimit
+	}
+	return maxCiteRun
 }
 
 // MaxAge 返回引用时效硬判定跨度（R5.8）；未配置时用默认 10 年。
@@ -174,14 +214,90 @@ func LoadSpec(path string) (*ManuscriptSpec, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lint: read spec %s: %w", path, err)
 	}
-	var spec ManuscriptSpec
-	if err := yaml.Unmarshal(data, &spec); err != nil {
-		return nil, fmt.Errorf("lint: parse spec %s: %w", path, err)
-	}
-	if err := spec.Validate(); err != nil {
+	spec, err := decodeSpec(data)
+	if err != nil {
 		return nil, fmt.Errorf("lint: invalid spec %s: %w", path, err)
 	}
-	return &spec, nil
+	return spec, nil
+}
+
+func decodeSpec(data []byte) (*ManuscriptSpec, error) {
+	s := ManuscriptSpec{Version: 1}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&s); err != nil {
+		return nil, err
+	}
+	if err := dec.Decode(new(yaml.Node)); err != io.EOF {
+		return nil, fmt.Errorf("spec 仅允许一个 YAML 文档")
+	}
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (s *ManuscriptSpec) validatePolicy() error {
+	if s.Version < 1 || s.Version > SpecVersion {
+		return fmt.Errorf("不支持 spec_version %d", s.Version)
+	}
+	if s.Subtype != "" && !slices.Contains(subtypes[s.PaperType], s.Subtype) {
+		return fmt.Errorf("%s 不支持 subtype %q，可用 %v", s.PaperType, s.Subtype, subtypes[s.PaperType])
+	}
+	for _, v := range []string{s.Abstract.Draft, s.Abstract.Final} {
+		if v != "" && v != "optional" && v != "required" {
+			return fmt.Errorf("abstract.draft/final 仅允许 optional 或 required")
+		}
+	}
+	seen := map[string]bool{}
+	for _, sec := range s.Sections {
+		key := strings.ToLower(strings.TrimSpace(sec))
+		if key == "" || seen[key] {
+			return fmt.Errorf("sections 含空白或重复章节 %q", sec)
+		}
+		if isAbstractHeading(key) && (s.Abstract.Draft == "optional" || s.Abstract.Final == "optional") {
+			return fmt.Errorf("可选摘要请从 sections 移除，改用 abstract 控制")
+		}
+		seen[key] = true
+	}
+	return s.validateLevels()
+}
+
+func (s *ManuscriptSpec) validateLevels() error {
+	for id, level := range s.RuleLevels {
+		if !isRegisteredRule(id) || (level != LevelOff && level != LevelWarning && level != LevelError) {
+			return fmt.Errorf("rule_levels 配置无效 %s=%s（规则 ID 对应 error|warning|off）", id, level)
+		}
+		if level != LevelOff && slices.Contains(s.SkipRules, id) {
+			return fmt.Errorf("%s 同时配置在 rule_levels 和 skip_rules", id)
+		}
+	}
+	for k, v := range s.Writing {
+		if !slices.Contains([]string{"lists", "cross_references", "first_person"}, k) || (v != "allow" && v != "discourage" && v != "prefer") {
+			return fmt.Errorf("writing.%s 偏好无效 %q", k, v)
+		}
+	}
+	if s.BoastPreset != "" && s.BoastPreset != "academic-"+s.Lang {
+		return fmt.Errorf("boast_preset 应与语言匹配 academic-%s", s.Lang)
+	}
+	for _, word := range s.BoastWords {
+		if strings.TrimSpace(word) == "" {
+			return fmt.Errorf("boast_words 不能含空词")
+		}
+	}
+	return nil
+}
+
+// DisabledRules 合并旧版 skip_rules 与显式关闭的规则。
+func (s *ManuscriptSpec) DisabledRules() []string {
+	ids := slices.Clone(s.SkipRules)
+	for id, level := range s.RuleLevels {
+		if level == LevelOff && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // Validate 校验规范字段合法性（信任边界输入校验）。
@@ -238,7 +354,7 @@ func (s *ManuscriptSpec) Validate() error {
 			return fmt.Errorf("skip_rules 含未知规则 %q（运行 litkit rules 查看全部规则 ID）", id)
 		}
 	}
-	return nil
+	return s.validatePolicy()
 }
 
 // validateCitation 校验 citation 配置块。
@@ -305,9 +421,15 @@ func (s *ManuscriptSpec) SectionList() []string {
 	return s.Sections
 }
 
-// BoastWordList 返回夸大词表；spec 为空时返回 nil（verify 跳过）。
+// BoastWordList 保留旧版显式词表，只有选择预设时才加载共享词表。
 func (s *ManuscriptSpec) BoastWordList() []string {
-	return s.BoastWords
+	if s.BoastWords != nil || s.BoastPreset == "" {
+		return s.BoastWords
+	}
+	if s.Lang == LangEN {
+		return []string{"unparalleled", "unprecedented", "perfect solution", "breakthrough", "first to demonstrate", "lays the foundation", "laid the foundation", "groundbreaking"}
+	}
+	return []string{"彻底解决", "完美解决", "绝无仅有", "史无前例", "无与伦比", "首次证实", "首次发现", "填补空白", "突破性", "开创性", "颠覆性", "革命性", "奠定", "破局"}
 }
 
 // RepeatLen 返回重复句段检测最小长度（R4.10）；未配置（0/缺省）时用默认 10。

@@ -87,11 +87,7 @@ func (a *ArxivSource) Search(ctx context.Context, query string, opts SearchOptio
 	if err != nil {
 		return nil, fmt.Errorf("arxiv search: %w", err)
 	}
-	if opts.Year != 0 {
-		papers = filterByYear(papers, opts.Year)
-	} else if opts.Since != 0 {
-		papers = filterSince(papers, opts.Since)
-	}
+	papers = opts.FilterYears(papers)
 	return papers, nil
 }
 
@@ -184,10 +180,10 @@ func ExtractArxivID(idURL string) string {
 	if idx < 0 {
 		idx = strings.Index(idURL, "/pdf/")
 	}
-	if idx < 0 {
-		return strings.TrimSpace(idURL)
+	if idx >= 0 {
+		idURL = idURL[idx+5:]
 	}
-	s := idURL[idx+5:] // 跳过 "/abs/" 或 "/pdf/"
+	s := strings.TrimSuffix(strings.TrimSpace(idURL), ".pdf")
 	// 去除版本号 vN：用 LastIndex 定位最后一个 v，旧式归档名本身可能含 'v'
 	// （如 solv-int/9612001v2），且仅当 v 后全为数字时才剥离
 	if i := strings.LastIndex(s, "v"); i > 0 {
@@ -196,7 +192,7 @@ func ExtractArxivID(idURL string) string {
 			s = s[:i]
 		}
 	}
-	return strings.TrimSuffix(s, ".pdf")
+	return s
 }
 
 // pickArxivURL 选择 entry 的 alternate 链接（HTML 页面），缺失回退 id。
@@ -239,26 +235,4 @@ func ensureMax(limit, def int) int {
 		return def
 	}
 	return limit
-}
-
-// filterByYear 客户端按年份过滤（arXiv API 不直接支持）。
-func filterByYear(papers []model.Paper, year int) []model.Paper {
-	out := papers[:0]
-	for _, p := range papers {
-		if p.Year == year {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// filterSince 客户端按起始年份（含）过滤。
-func filterSince(papers []model.Paper, since int) []model.Paper {
-	out := papers[:0]
-	for _, p := range papers {
-		if p.Year >= since {
-			out = append(out, p)
-		}
-	}
-	return out
 }

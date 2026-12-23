@@ -42,7 +42,8 @@ type SearchOptions struct {
 	// Mode 检索等级："" 或 "tiab"（默认，题目+摘要+关键词，源支持时）；"full"（全文）。
 	Mode string `json:"mode,omitempty"`
 	// KeepNoAbstract 保留无摘要论文（默认过滤，FR-SEARCH-03）。
-	KeepNoAbstract bool `json:"keepNoAbstract,omitempty"`
+	KeepNoAbstract  bool `json:"keepNoAbstract,omitempty"`
+	AllowNoAbstract bool `json:"allowNoAbstract,omitempty"` // 同时保留并允许无摘要入库
 	// Exclude 排除词列表：标题或摘要命中任一排除词（大小写不敏感）的论文被剔除，
 	// 且在入库之前执行（先排除后入库）。
 	Exclude []string `json:"exclude,omitempty"`
@@ -87,6 +88,7 @@ func NewSearcher(registry *sources.Registry, store *storage.Store, defaultMaxRes
 // ctx 施加整体超时：超时后未完成的源归入 errors，已完成的结果正常返回。
 func (s *Searcher) Search(ctx context.Context, query string, opts SearchOptions) (*model.SearchResult, error) {
 	opts.applyDefaults(s.defaultMaxResults)
+	opts.KeepNoAbstract = opts.KeepNoAbstract || opts.AllowNoAbstract
 	result := model.NewSearchResult()
 
 	if s.registry == nil {
@@ -102,35 +104,28 @@ func (s *Searcher) Search(ctx context.Context, query string, opts SearchOptions)
 		}
 	}
 
-	srcs := s.selectSources(opts.Sources)
+	srcs := s.selectSources(opts.Sources, opts.KeepNoAbstract)
 	if len(srcs) == 0 {
 		return result, nil
 	}
 
-	var (
-		mu        sync.Mutex
-		wg        sync.WaitGroup
-		allPapers []model.Paper
-	)
-	for _, src := range srcs {
-		wg.Add(1)
-		go func(src sources.PaperSource) {
-			defer wg.Done()
-			papers, srcErr := s.searchOne(ctx, src, query, opts)
-			mu.Lock()
-			defer mu.Unlock()
-			if srcErr != nil {
-				result.Errors = append(result.Errors, model.SourceError{
-					Source: src.Name(),
-					Error:  srcErr.Error(),
-				})
-				return
-			}
-			result.SourceResults[src.Name()] = papers
-			allPapers = append(allPapers, papers...)
-		}(src)
+	// 每个协程只写自己的槽位。按注册表顺序合并，先返回的源不获得额外优先权。
+	results := make([][]model.Paper, len(srcs))
+	errs := make([]error, len(srcs))
+	var wg sync.WaitGroup
+	for i, src := range srcs {
+		wg.Go(func() { results[i], errs[i] = s.searchOne(ctx, src, query, opts) })
 	}
 	wg.Wait()
+	var allPapers []model.Paper
+	for i, src := range srcs {
+		if errs[i] != nil {
+			result.Errors = append(result.Errors, model.SourceError{Source: src.Name(), Error: errs[i].Error()})
+			continue
+		}
+		result.SourceResults[src.Name()] = results[i]
+		allPapers = append(allPapers, results[i]...)
+	}
 
 	// 三级去重
 	merged := dedupPapers(allPapers)
@@ -142,10 +137,10 @@ func (s *Searcher) Search(ctx context.Context, query string, opts SearchOptions)
 	}
 	// 排除筛查（先排除后入库）
 	merged = filterExcluded(merged, opts.Exclude)
-	// 入库：仅带摘要论文（FR-LIB-01）；失败不阻断检索，但必须可见（否则 citeKey 为空却无提示）
+	// 入库：默认要求摘要（FR-LIB-01）；失败不阻断检索，但必须可见（否则 citeKey 为空却无提示）
 	if s.store != nil && !opts.NoStore {
 		var perrs []model.SourceError
-		merged, perrs = s.persist(merged)
+		merged, perrs = s.persist(merged, opts.AllowNoAbstract)
 		result.Errors = append(result.Errors, perrs...)
 	}
 	// 默认年份倒序（最新在前）；year=0 排末尾（FR-SEARCH-05）
@@ -195,11 +190,11 @@ func ShortError(errMsg string) string {
 // persist 将去重后的论文 upsert 进文献库，并回填 cite_key（FR-LIB-06）。
 //
 // 入库失败不阻断检索，但以一条聚合的 Source="storage" 错误上报（避免静默丢失 citeKey）。
-func (s *Searcher) persist(papers []model.Paper) ([]model.Paper, []model.SourceError) {
+func (s *Searcher) persist(papers []model.Paper, allowNoAbstract bool) ([]model.Paper, []model.SourceError) {
 	failed := 0
 	var firstErr error
 	for i := range papers {
-		if !papers[i].HasAbstract() {
+		if !allowNoAbstract && !papers[i].HasAbstract() {
 			continue
 		}
 		citeKey, _, err := s.store.UpsertPaper(papers[i])
@@ -221,8 +216,8 @@ func (s *Searcher) persist(papers []model.Paper) ([]model.Paper, []model.SourceE
 // selectSources 按 names 过滤；names 为空时返回参与默认检索的源
 // （DefaultEnabled()=false 的源需显式指定）。
 // 未知名静默忽略（不视为错误）。
-// 排除 HasAbstract()=false 的源（FR-SRC-19 源级强制）。
-func (s *Searcher) selectSources(names []string) []sources.PaperSource {
+// 无摘要源需同时指定源名并显式保留无摘要论文。
+func (s *Searcher) selectSources(names []string, keepNoAbstract bool) []sources.PaperSource {
 	all := s.registry.List()
 	want := map[string]struct{}{}
 	if len(names) > 0 {
@@ -232,8 +227,8 @@ func (s *Searcher) selectSources(names []string) []sources.PaperSource {
 	}
 	out := make([]sources.PaperSource, 0, len(all))
 	for _, src := range all {
-		if !src.HasAbstract() {
-			continue // FR-SRC-19：无摘要源不纳入检索
+		if !src.HasAbstract() && (!keepNoAbstract || len(names) == 0) {
+			continue // FR-SRC-19
 		}
 		if len(names) == 0 {
 			if !sources.IsDefaultEnabled(src) {
@@ -259,7 +254,11 @@ func (s *Searcher) searchOne(ctx context.Context, src sources.PaperSource, query
 		// 默认丢弃无摘要论文时，让支持的源在服务端就过滤（FR-SEARCH-03）
 		RequireAbstract: !opts.KeepNoAbstract,
 	}
-	return src.Search(ctx, query, sourceOpts)
+	papers, err := src.Search(ctx, query, sourceOpts)
+	if err != nil {
+		return nil, err
+	}
+	return sourceOpts.FilterYears(papers), nil
 }
 
 // dedupPapers 三级去重：DOI > 归一化标题 > ID（FR-SEARCH-02）。
@@ -290,6 +289,7 @@ func dedupPapers(papers []model.Paper) []model.Paper {
 	}
 
 	for _, p := range papers {
+		p.SetFieldSources()
 		p.DOI = strings.ToLower(strings.TrimSpace(p.DOI))
 		if p.ID == "" {
 			p.ID = p.ComputeID()
@@ -360,8 +360,9 @@ func firstAuthorSignature(as []model.Author) string {
 //
 //nolint:gocyclo // 字段逐一合并，圈复杂度结构性偏高（ponytail: 上限 30，重构不增益可读性）
 func mergePapers(existing, incoming model.Paper) model.Paper {
-	if existing.Abstract == "" && incoming.Abstract != "" {
+	if !existing.HasAbstract() && incoming.HasAbstract() {
 		existing.Abstract = incoming.Abstract
+		existing.AbstractSource = incoming.AbstractSource
 	}
 	if existing.DOI == "" && incoming.DOI != "" {
 		existing.DOI = incoming.DOI
@@ -389,6 +390,7 @@ func mergePapers(existing, incoming model.Paper) model.Paper {
 	}
 	if existing.Year == 0 && incoming.Year != 0 {
 		existing.Year = incoming.Year
+		existing.YearSource = incoming.YearSource
 	}
 	if existing.DocType == "" && incoming.DocType != "" {
 		existing.DocType = incoming.DocType
@@ -398,6 +400,7 @@ func mergePapers(existing, incoming model.Paper) model.Paper {
 	}
 	if len(existing.Authors) == 0 && len(incoming.Authors) > 0 {
 		existing.Authors = incoming.Authors
+		existing.AuthorsSource = incoming.AuthorsSource
 	}
 	if existing.Citations == 0 && incoming.Citations != 0 {
 		existing.Citations = incoming.Citations
@@ -413,6 +416,12 @@ func mergePapers(existing, incoming model.Paper) model.Paper {
 	}
 	if existing.AccessDate == "" && incoming.AccessDate != "" {
 		existing.AccessDate = incoming.AccessDate
+	}
+	if existing.PublishedDOI == "" {
+		existing.PublishedDOI = incoming.PublishedDOI
+	}
+	if existing.Language == "" {
+		existing.Language = incoming.Language
 	}
 	return existing
 }

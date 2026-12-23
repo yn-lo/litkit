@@ -46,7 +46,7 @@ func (a retractionResolverAdapter) Resolve(ctx context.Context, doi string) (lin
 func newVerifyCmd(d *deps) *cobra.Command {
 	cfg := d.cfg
 	cmd := &cobra.Command{
-		Use:   "verify <file.md> [file2.md ...] --type review|empirical|book --lang zh|en",
+		Use:   "verify <file.md> [file2.md ...] [--type review|empirical|qualitative|book|proposal] [--lang zh|en]",
 		Short: "验证文稿合规性（A/S 规则 + 引用吻合度评分）",
 		Long: `litkit verify —— 事后合规验证
 
@@ -58,7 +58,7 @@ func newVerifyCmd(d *deps) *cobra.Command {
 
 使用 --report citation-refs 可额外输出引用相关性评分（需在 .litkit/verifier_models.json 启用模型并配置凭据）。
 
-退出码：0=通过或仅需人工复核；1=有 A 类违规需修复。
+退出码：0=通过或仅需人工复核；1=有 error 级违规需修复。--strict 下人工复核也退出 1。
 AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -78,19 +78,13 @@ AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 			mdPath, _ := cmd.Flags().GetString("md")
 
 			mode := lint.Mode(modeStr)
-			switch mode {
-			case lint.ModeChapter, lint.ModeDraft, lint.ModeFinal:
-			default:
-				return &paramError{msg: fmt.Sprintf("verify: 无效 mode %q（可选 chapter|draft|final）", modeStr)}
+			if err := validateVerifyOptions(mode, lang, paperType, reportFlag, cmd.Flags().Changed("lang")); err != nil {
+				return err
 			}
-			if lang != "zh" && lang != "en" {
-				return &paramError{msg: fmt.Sprintf("verify: 无效 lang %q（可选 zh|en）", lang)}
-			}
-			if paperType != "" && !lint.IsValidPaperType(paperType) {
-				return &paramError{msg: fmt.Sprintf("verify: 无效 type %q（可选 %s）", paperType, lint.PaperTypesLabel())}
-			}
-			if reportFlag != "json" && reportFlag != "citation-refs" {
-				return &paramError{msg: fmt.Sprintf("verify: 无效 --report %q（可选 json|citation-refs）", reportFlag)}
+
+			mdPath, err := verifyReportPath(cfg.WorkDir, mdPath, noMD, args)
+			if err != nil {
+				return err
 			}
 
 			// 加载阈值配置
@@ -117,9 +111,6 @@ AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 				OnlyCategories: onlyCats,
 				SkipCategories: skipCats,
 			}
-			// spec 级 skip_rules 永久跳过（合并进 --skip，等效每次携带）
-			opts.Skip = append(opts.Skip, spec.SkipRules...)
-
 			// 校验 --rule / --skip 指定的规则 ID 均存在（避免未知规则静默"全部通过"/"未跳过"）
 			if err := validateRuleIDs(ruleFlag); err != nil {
 				return &paramError{msg: "verify: " + err.Error()}
@@ -142,24 +133,24 @@ AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 				return fmt.Errorf("verify: %w", err)
 			}
 
-			// 引用评分（FR-LINT-08）
+			strict, _ := cmd.Flags().GetBool("strict")
 			if reportFlag == "citation-refs" && store != nil {
-				cr := runCitationRelevance(cmd.Context(), args, store, cfg, spec)
-				report.CitationRefs = cr
+				report.CitationRefs = runCitationRelevance(cmd.Context(), args, store, cfg, spec)
 			}
+			checkCoverage(&report, strict)
 
-			maybeWriteVerifyReport(noMD, mdPath, cfg, &report, spec, mode)
+			maybeWriteVerifyReport(mdPath, &report, spec, mode)
 
 			out, _ := json.MarshalIndent(report, "", "  ")
 			fmt.Println(string(out))
 
-			if report.ExitHint == "fix_and_rerun" {
+			if report.ExitHint == "fix_and_rerun" || (strict && !report.Passed) {
 				return &exitError{code: 1}
 			}
 			return nil
 		},
 	}
-	cmd.Flags().String("lang", defaultLang(cfg), "写作语言 zh|en（默认 LITKIT_LANG）")
+	cmd.Flags().String("lang", configuredLang(cfg), "写作语言 zh|en（优先 LITKIT_LANG，其次项目规范）")
 	cmd.Flags().String("mode", "draft", "验证模式 chapter|draft|final（递增启用规则）")
 	cmd.Flags().String("type", "", fmt.Sprintf("论文类型 %s（空=从已有 spec 自动检测）", lint.PaperTypesLabel()))
 	cmd.Flags().String("rule", "", "仅运行指定规则（逗号分隔，如 R2.1,R7.1）")
@@ -167,7 +158,8 @@ AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 	cmd.Flags().String("check", "", "仅运行指定检查类别（逗号分隔，如 citation,word_counts）")
 	cmd.Flags().String("skip-check", "", "跳过指定检查类别（逗号分隔）")
 	cmd.Flags().String("report", "json", "报告格式：json（默认）| citation-refs（引用评分）")
-	cmd.Flags().String("md", "", "人类可读报告输出路径（默认 WORK_DIR/outputs/verify-report.md，覆盖写）")
+	cmd.Flags().String("md", "", "人类可读报告输出路径（默认 WORK_DIR/outputs/verify-report.md，不能覆盖输入文稿）")
+	cmd.Flags().Bool("strict", false, "仅 pass 返回 0，需人工核验也返回 1")
 	cmd.Flags().Bool("no-md", false, "不生成人类可读 Markdown 报告")
 	return cmd
 }
@@ -178,12 +170,30 @@ const defaultVerifyReportName = "verify-report.md"
 // verifyReportPerm 报告文件权限（与其余生成文件一致）。
 const verifyReportPerm = 0o600
 
+// verifyReportPath 在核验前排除路径别名、硬链接等指向输入文稿的情况。
+func verifyReportPath(dir, path string, disabled bool, inputs []string) (string, error) {
+	if disabled {
+		return "", nil
+	}
+	if path == "" {
+		path = filepath.Join(dir, "outputs", defaultVerifyReportName)
+	}
+	if report, err := os.Stat(path); err == nil {
+		for _, src := range inputs {
+			if input, err := os.Stat(src); err == nil && os.SameFile(input, report) {
+				return "", &paramError{msg: "verify: 报告会覆盖输入文稿 " + src + "，请改用其他 --md 路径或 --no-md"}
+			}
+		}
+	}
+	return path, nil
+}
+
 // maybeWriteVerifyReport 生成人类可读报告；写盘失败仅提示，不改变验证结论与退出码。
-func maybeWriteVerifyReport(noMD bool, mdPath string, cfg *config.Config, rep *lint.Report, spec *lint.ManuscriptSpec, mode lint.Mode) {
-	if noMD {
+func maybeWriteVerifyReport(mdPath string, rep *lint.Report, spec *lint.ManuscriptSpec, mode lint.Mode) {
+	if mdPath == "" {
 		return
 	}
-	path, err := writeVerifyMarkdown(cfg, rep, spec, mode, mdPath, time.Now())
+	path, err := writeVerifyMarkdown(rep, spec, mode, mdPath, time.Now())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "litkit: 生成 Markdown 报告失败: %v\n", err)
 		return
@@ -192,12 +202,7 @@ func maybeWriteVerifyReport(noMD bool, mdPath string, cfg *config.Config, rep *l
 }
 
 // writeVerifyMarkdown 将验证结果渲染为 Markdown 并覆盖写入。
-// 默认 WORK_DIR/outputs/verify-report.md；mdPath 非空时按其写入（相对路径按当前工作目录）。
-func writeVerifyMarkdown(cfg *config.Config, rep *lint.Report, spec *lint.ManuscriptSpec, mode lint.Mode, mdPath string, now time.Time) (string, error) {
-	path := mdPath
-	if path == "" {
-		path = filepath.Join(cfg.WorkDir, "outputs", defaultVerifyReportName)
-	}
+func writeVerifyMarkdown(rep *lint.Report, spec *lint.ManuscriptSpec, mode lint.Mode, path string, now time.Time) (string, error) {
 	if dir := filepath.Dir(path); dir != "" {
 		if err := os.MkdirAll(dir, outDirPerm); err != nil {
 			return "", fmt.Errorf("verify: 创建报告目录 %s: %w", dir, err)
@@ -209,7 +214,7 @@ func writeVerifyMarkdown(cfg *config.Config, rep *lint.Report, spec *lint.Manusc
 		Lang:      spec.Lang,
 		PaperType: spec.PaperType,
 	})
-	if err := os.WriteFile(path, []byte(content), verifyReportPerm); err != nil {
+	if err := writeFileAtomic(path, []byte(content), verifyReportPerm); err != nil {
 		return "", fmt.Errorf("verify: 写入报告 %s: %w", path, err)
 	}
 	return path, nil
@@ -258,6 +263,7 @@ func runCitationRelevance(ctx context.Context, paths []string, store *storage.St
 		body := src.BodyContent()
 		lineNos := src.BodyLineNumbers()
 		refs := core.ExtractCiteSentences(body)
+		cr.Total += len(refs)
 		// 先解析有效引用，再事务内替换；空集合也必须清掉旧关系。
 		rel := relativePath(p, cfg.WorkDir)
 		refModels := make([]model.PaperRef, 0, len(refs))
@@ -276,7 +282,7 @@ func runCitationRelevance(ctx context.Context, paths []string, store *storage.St
 			}
 			papers[r.CiteKey] = paper
 			refModels = append(refModels, model.PaperRef{
-				CiteKey:      r.CiteKey,
+				CiteKey:      paper.CiteKey,
 				SentenceHash: r.SentenceHash,
 				Manuscript:   rel,
 				Sentence:     r.Sentence,
@@ -290,26 +296,9 @@ func runCitationRelevance(ctx context.Context, paths []string, store *storage.St
 			continue
 		}
 
-		// 逐个评分
-		for _, r := range refs {
-			paper := papers[r.CiteKey]
-			if paper == nil || paper.Abstract == "" {
-				continue
-			}
-			result, err := engine.Score(ctx, r.CiteKey, r.SentenceHash, r.Sentence, paper.Abstract)
-			if err != nil || result == nil {
-				continue
-			}
-			// 映射到原始行号
-			origLine := r.Line
-			if r.Line > 0 && r.Line <= len(lineNos) {
-				origLine = lineNos[r.Line-1]
-			}
-			item := buildRelevanceItem(rel, origLine, r.CiteKey, r.Sentence, result, vm)
-			item.UnverifiedNumbers = unverifiedNumbers(r.Sentence, paper.Abstract)
-			cr.Results = append(cr.Results, item)
-		}
+		scoreReferences(ctx, engine, vm, rel, lineNos, refs, papers, cr)
 	}
+	cr.Unconfirmed = cr.Total - cr.Scored - cr.Skipped
 	return cr
 }
 
@@ -352,7 +341,8 @@ func buildRelevanceItem(rel string, line int, citeKey, sentence string, result *
 			item.Failed = append(item.Failed, lint.ModelFailure{Model: ms.ModelID, Error: ms.Error})
 		}
 	}
-	if item.ScoredModels > 0 {
+	item.Insufficient = result.Insufficient || item.ScoredModels == 0
+	if !item.Insufficient {
 		item.LowScore = result.MeanScore < vm.Scoring.LowScoreThreshold
 		item.LowConsensus = result.Consensus < vm.ConsensusThreshold
 	}
@@ -393,42 +383,40 @@ func truncate(s string, max int) string {
 	return string(runes[:max]) + "..."
 }
 
-// inferVerifySpec 只推断未指定的维度，显式类型/语言不被自动发现覆盖。
-func inferVerifySpec(workDir, paperType, lang string) (string, string) {
-	if paperType == "" || lang == "" {
-		types, err := lint.ListPaperTypes(workDir)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "litkit: 自动检测规范失败: %v，使用匹配类型/语言的预设\n", err)
-		}
-		var candidates []string
-		for _, dir := range types {
-			typ, lng, ok := strings.Cut(dir, "-")
-			if ok && (paperType == "" || typ == paperType) && (lang == "" || lng == lang) {
-				candidates = append(candidates, dir)
-			}
-		}
-		switch {
-		case len(candidates) == 1:
-			typ, lng, _ := strings.Cut(candidates[0], "-")
-			if paperType == "" {
-				paperType = typ
-			}
-			if lang == "" {
-				lang = lng
-			}
-		case paperType == "" && len(types) == 1:
-			// 唯一类型可推断，但不能覆盖显式语言。
-			paperType, _, _ = strings.Cut(types[0], "-")
-		case len(candidates) > 1:
-			fmt.Fprintln(os.Stderr, "litkit: 多份规范无法唯一匹配，请指定 --type/--lang；使用匹配类型/语言的预设")
-		}
+// selectSpec 只推断未指定的维度，多份匹配时不能猜测项目要求。
+func selectSpec(dir, typ, lang string) (string, string, error) {
+	if (typ != "" && !lint.IsValidPaperType(typ)) || (lang != "" && lang != lint.LangZH && lang != lint.LangEN) {
+		return "", "", &paramError{msg: "无效 --type 或 --lang"}
 	}
-	return paperType, lang
+	types, err := lint.ListPaperTypes(dir)
+	if err != nil {
+		return "", "", err
+	}
+	var match string
+	for _, name := range types {
+		t, l, ok := strings.Cut(name, "-")
+		if !ok || (typ != "" && t != typ) || (lang != "" && l != lang) {
+			continue
+		}
+		if match != "" {
+			return "", "", &paramError{msg: "匹配多份规范，请指定 --type 和 --lang"}
+		}
+		match = name
+	}
+	if match != "" {
+		typ, lang, _ = strings.Cut(match, "-")
+	} else if typ == "" && len(types) == 1 {
+		typ, _, _ = strings.Cut(types[0], "-")
+	}
+	return typ, lang, nil
 }
 
-// loadVerifySpec 从工作目录加载 manuscript-spec.yaml；缺失时使用匹配预设。
+// loadVerifySpec 无对应项目文件时允许 verify 和 fix 使用内置预设。
 func loadVerifySpec(workDir, paperType, lang string) (*lint.ManuscriptSpec, error) {
-	paperType, lang = inferVerifySpec(workDir, paperType, lang)
+	paperType, lang, err := selectSpec(workDir, paperType, lang)
+	if err != nil {
+		return nil, err
+	}
 	if paperType == "" {
 		paperType = lint.PaperTypeEmpirical
 	}
@@ -446,6 +434,9 @@ func loadVerifySpec(workDir, paperType, lang string) (*lint.ManuscriptSpec, erro
 	}
 	if spec.PaperType != paperType || spec.Lang != lang {
 		return nil, fmt.Errorf("litkit: %s 类型/语言与选择 %s/%s 不一致", p, paperType, lang)
+	}
+	if _, err := resolveStyle(&config.Config{WorkDir: workDir}, lang, specStyleRef(workDir, spec.Citation.Style)); err != nil {
+		return nil, fmt.Errorf("%s citation.style: %w", p, err)
 	}
 	return spec, nil
 }
@@ -509,4 +500,72 @@ func joinCategoryNames() string {
 		names[i] = string(c)
 	}
 	return strings.Join(names, ",")
+}
+
+func validateVerifyOptions(mode lint.Mode, lang, paperType, reportFlag string, langSet bool) error {
+	modeStr := string(mode)
+	switch mode {
+	case lint.ModeChapter, lint.ModeDraft, lint.ModeFinal:
+	default:
+		return &paramError{msg: fmt.Sprintf("verify: 无效 mode %q（可选 chapter|draft|final）", modeStr)}
+	}
+	if (lang != "" || langSet) && lang != "zh" && lang != "en" {
+		return &paramError{msg: fmt.Sprintf("verify: 无效 lang %q（可选 zh|en）", lang)}
+	}
+	if paperType != "" && !lint.IsValidPaperType(paperType) {
+		return &paramError{msg: fmt.Sprintf("verify: 无效 type %q（可选 %s）", paperType, lint.PaperTypesLabel())}
+	}
+	if reportFlag != "json" && reportFlag != "citation-refs" {
+		return &paramError{msg: fmt.Sprintf("verify: 无效 --report %q（可选 json|citation-refs）", reportFlag)}
+	}
+
+	return nil
+}
+
+func scoreReferences(ctx context.Context, engine *core.ScorerEngine, vm *core.VerifierModels, rel string, lineNos []int, refs []core.CiteSentence, papers map[string]*model.Paper, cr *lint.CitationRelevanceReport) {
+	// 逐个评分
+	for _, r := range refs {
+		paper := papers[r.CiteKey]
+		if paper == nil || !paper.HasAbstract() {
+			cr.Skipped++
+			continue
+		}
+		if paper.AbstractSource == "ai" {
+			cr.Skipped++
+			cr.SkippedAI++
+			continue
+		}
+		result, err := engine.Score(ctx, paper.CiteKey, r.SentenceHash, r.Sentence, paper.Abstract)
+		if err != nil || result == nil {
+			continue
+		}
+		// 映射到原始行号
+		origLine := r.Line
+		if r.Line > 0 && r.Line <= len(lineNos) {
+			origLine = lineNos[r.Line-1]
+		}
+		item := buildRelevanceItem(rel, origLine, paper.CiteKey, r.Sentence, result, vm)
+		item.AbstractSource = paper.AbstractSource
+		if !item.Insufficient {
+			cr.Scored++
+		}
+		item.UnverifiedNumbers = unverifiedNumbers(r.Sentence, paper.Abstract)
+		cr.Results = append(cr.Results, item)
+	}
+}
+
+func checkCoverage(report *lint.Report, strict bool) {
+	cr := report.CitationRefs
+	incomplete := cr != nil && (!cr.Enabled || cr.Skipped+cr.Unconfirmed > 0)
+	skipped := strict && report.Retractions != nil && report.Retractions.Skipped > 0
+	if incomplete {
+		report.ManualChecklist = append(report.ManualChecklist, "引用评分未启用或有未出分条目，请检查模型配置、摘要来源和评分覆盖情况")
+	}
+	if skipped {
+		report.ManualChecklist = append(report.ManualChecklist, "有引用跳过撤稿检查，请人工核验")
+	}
+	if report.Passed && (incomplete || skipped) {
+		report.Passed = false
+		report.ExitHint = "manual_review"
+	}
 }

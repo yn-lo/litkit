@@ -3,10 +3,13 @@ package lint
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"litkit/internal/util/textutil"
 )
 
 // Method 规则执行方式。
@@ -116,6 +119,7 @@ func modeRank(m Mode) int {
 
 // Violation 单条违规。
 type Violation struct {
+	Level      string `json:"level,omitempty"`
 	RuleID     string `json:"ruleId"` // 规则编号（FR-LINT-05 三要素之一）
 	Line       int    `json:"line,omitempty"`
 	Problem    string `json:"problem"`
@@ -154,7 +158,7 @@ var (
 	apaPlaceholder  = regexp.MustCompile(`\([A-Z][a-z]+,\s*\d{4}\)`)                                                        // (Author, 2024)
 	numCiteRe       = regexp.MustCompile(`\[\d+\]`)                                                                         // [数字]
 	citePunctRe     = regexp.MustCompile(`[。，,.]\s*\[@[^\]]+\]`)                                                            // 标点后紧跟引用（违规）
-	citeRe          = regexp.MustCompile(`\[@[^\]]+\]`)                                                                     // 引用占位符 [@citeKey]
+	citeRe          = textutil.CitationRE                                                                                   // 引用占位符 [@citeKey]
 	pendingCiteRe   = regexp.MustCompile(`\[待引证\]`)                                                                         // 待引证占位符（R5.2，证据不足待人工补文献）
 	todoMarkerRe    = regexp.MustCompile(`\[(?:TODO|TBD)\]`)                                                                // 待办标记（R5.4）
 	citeRunRe       = regexp.MustCompile(`(?:\[\@[^\]]+\]\s*){2,}`)                                                         // 连续引用连串（2+ 个，中间仅空白）
@@ -1157,7 +1161,10 @@ func checkR34(src *Source, _ *ManuscriptSpec) []Violation {
 }
 
 // checkR51 引用占位符：(Author, 2024) 与 [数字] 违规（参考文献段已排除）。
-func checkR51(src *Source, _ *ManuscriptSpec) []Violation {
+func checkR51(src *Source, spec *ManuscriptSpec) []Violation {
+	if spec.CitationMode == CitationModeEndnote {
+		return nil
+	}
 	var vs []Violation
 	for i, ln := range src.Body {
 		if apaPlaceholder.MatchString(ln) || numCiteRe.MatchString(ln) {
@@ -1226,12 +1233,16 @@ func checkR72(src *Source, spec *ManuscriptSpec) []Violation {
 	for i, ln := range src.Body {
 		lower := strings.ToLower(ln)
 		for _, w := range words {
-			if strings.Contains(lower, strings.ToLower(w)) {
+			if strings.Contains(lower, strings.ToLower(w)) && !slices.ContainsFunc(spec.BoastExempt, func(s string) bool { return strings.EqualFold(s, w) }) {
+				level, problem, suggestion := LevelError, "含自我夸大词", "改用客观表述"
+				if spec.BoastWords == nil && !slices.Contains([]string{"彻底解决", "完美解决", "绝无仅有", "史无前例", "无与伦比", "unparalleled", "perfect solution"}, w) {
+					level, problem, suggestion = LevelWarning, "需核对措辞", "确认论断范围与证据相符"
+				}
 				vs = append(vs, Violation{
-					RuleID:     "R7.2",
+					RuleID: "R7.2", Level: level,
 					Line:       src.bodyIdx[i],
-					Problem:    fmt.Sprintf("含自我夸大词 %q", w),
-					Suggestion: "改用客观表述",
+					Problem:    fmt.Sprintf("%s %q", problem, w),
+					Suggestion: suggestion,
 				})
 				break // 一行报一次
 			}
@@ -1798,10 +1809,7 @@ func occLines(occ [][2]int, lineOf []int) string {
 // 而非堆叠。基于"聚集"而非物理行：行内被文字隔开的多个引用（一个论点一个引用）不违规。
 func checkR53(src *Source, spec *ManuscriptSpec) []Violation {
 	var vs []Violation
-	limit := spec.Citation.RunLimit
-	if limit <= 0 {
-		limit = maxCiteRun
-	}
+	limit := spec.Citation.CiteRunLimit()
 	seen := map[string]bool{} // citeKey 去重，总数按去重篇数计
 	for i, ln := range src.Body {
 		for _, m := range citeRunRe.FindAllString(ln, -1) {
@@ -1817,13 +1825,16 @@ func checkR53(src *Source, spec *ManuscriptSpec) []Violation {
 			}
 		}
 		for _, m := range citeRe.FindAllString(ln, -1) {
-			for _, key := range splitCiteKeys(m[2 : len(m)-1]) {
+			for _, key := range textutil.CiteKeys(m[2 : len(m)-1]) {
 				key = strings.ToLower(key) // citeKey 身份大小写不敏感
 				seen[key] = true
 			}
 		}
 	}
 	total := len(seen)
+	if spec.CitationMode == CitationModeEndnote {
+		total = src.RefCount
+	}
 	lo, hi := spec.Citation.Count[0], spec.Citation.Count[1]
 	if total < lo || total > hi {
 		vs = append(vs, Violation{
@@ -1877,8 +1888,7 @@ func checkR83(src *Source, spec *ManuscriptSpec) []Violation {
 // inlineCiteRe 内联引用标记：[1] / [1,2]（非 [@citeKey] 形式的数字引用）。
 var inlineCiteRe = regexp.MustCompile(`\[\d+(?:[,，]\s*\d+)*\]`)
 
-// checkR103 引用模式校验（citation_mode=endnote）：正文出现数字内联引用
-// （[1] / [1,2]）违规；文末须存在参考文献节。inline/空模式不检查。
+// checkR103 在 endnote 模式检查正文内联引用和文末参考文献节。
 func checkR103(src *Source, spec *ManuscriptSpec) []Violation {
 	if spec.CitationMode != CitationModeEndnote {
 		return nil
@@ -1886,10 +1896,17 @@ func checkR103(src *Source, spec *ManuscriptSpec) []Violation {
 	var vs []Violation
 	for i, ln := range src.Body {
 		t := strings.TrimSpace(ln)
-		if isHeading(t) || strings.HasPrefix(t, "[@") {
+		if isHeading(t) {
 			continue
 		}
-		if m := inlineCiteRe.FindString(t); m != "" {
+		m := inlineCiteRe.FindString(t)
+		if m == "" {
+			m = citeRe.FindString(t)
+		}
+		if m == "" {
+			m = apaPlaceholder.FindString(t)
+		}
+		if m != "" {
 			vs = append(vs, Violation{
 				RuleID:     "R10.3",
 				Line:       src.bodyIdx[i],

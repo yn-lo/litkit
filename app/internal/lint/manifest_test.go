@@ -85,7 +85,7 @@ func TestRefreshTemplates_skipsCustomAndForceOverwrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := RefreshTemplates(dir, "test", false)
+	res, err := RefreshTemplates(dir, "test", false, false)
 	if err != nil {
 		t.Fatalf("RefreshTemplates: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestRefreshTemplates_skipsCustomAndForceOverwrites(t *testing.T) {
 		t.Fatalf("跳过时不应覆盖：%q", string(data))
 	}
 
-	res, err = RefreshTemplates(dir, "test", true)
+	res, err = RefreshTemplates(dir, "test", true, false)
 	if err != nil {
 		t.Fatalf("RefreshTemplates force: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestRefreshTemplates_recreatesMissing(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	res, err := RefreshTemplates(dir, "test", false)
+	res, err := RefreshTemplates(dir, "test", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestRefreshTemplates_legacyProjectCreatesManifest(t *testing.T) {
 	if reasons, _ := StaleReasons(dir); len(reasons) == 0 {
 		t.Fatal("缺少清单应报告过期")
 	}
-	res, err := RefreshTemplates(dir, "test", false)
+	res, err := RefreshTemplates(dir, "test", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

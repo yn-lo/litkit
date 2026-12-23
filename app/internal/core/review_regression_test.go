@@ -78,7 +78,7 @@ func TestRound2_GroupedCitations(t *testing.T) {
 			t.Fatalf("group failed resolution: %+v", got)
 		}
 		prefixed := "引用[@title:One, Two]。"
-		if expandCiteGroupsProtected(prefixed) != prefixed {
+		if r, err := ResolveManuscript(t.Context(), s, nil, prefixed); err != nil || len(r.Items) != 1 || r.Items[0].Token != "title:One, Two" {
 			t.Fatal("title identifier comma was split as citation group")
 		}
 	})

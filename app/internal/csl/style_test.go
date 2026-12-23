@@ -144,3 +144,16 @@ func TestShow_And_Export(t *testing.T) {
 		t.Fatal("未知样式导出应报错")
 	}
 }
+
+func TestExportReopensEveryBuiltin(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range builtinOrder {
+		path, err := Export(name, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Resolve("en", path, dir); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -45,7 +45,7 @@ schema 以 `schema/schema.sql` 单文件管理，`//go:embed` 在 Open 时执行
 
 ## 关键规则/约束
 
-- 入库元数据必须含摘要（C8 / FR-LIB-01）：无摘要论文不入库
+- 入库默认要求摘要（C8 / FR-LIB-01），显式 `--allow-no-abstract` 可放宽
 - 库生命周期由工作目录决定（FR-LIB-03）：无 TTL、无 cache clear
 - dedup_key 决定同一篇论文（跨源去重语义入库，FR-SEARCH-02）
 - cite_key 唯一且稳定：论文被重复检索时保持不变
@@ -55,7 +55,7 @@ schema 以 `schema/schema.sql` 单文件管理，`//go:embed` 在 Open 时执行
 
 - [x] 去重 upsert：同 DOI / 同 title+authors / 同 paper_id 不重复入库，cite_key 复用
 - [x] cite_key：3 字母 a-zA-Z、唯一
-- [x] 无摘要论文不入库（FR-LIB-01）
+- [x] 无摘要论文默认不入库（FR-LIB-01）
 - [x] 增删查：lib list / lib search / lib rm；删除级联清理引用标记
 - [x] 引用标记：同句重复引用幂等；引用不存在的 cite_key 被外键拒绝
 - [x] 库文件跟随 WORK_DIR（FR-LIB-03）；**测试固化目录：`e:\Codes\litkit\workspace`（litkit.db 落于此）**

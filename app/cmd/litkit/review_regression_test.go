@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"litkit/internal/config"
 	"litkit/internal/core"
@@ -193,5 +195,222 @@ func TestRound2_SelectedLanguageNotIgnored(t *testing.T) {
 	}
 	if spec.Lang != "en" {
 		t.Fatalf("requested en but auto-selected %s/%s", spec.PaperType, spec.Lang)
+	}
+}
+
+func TestReviewRefreshAndLanguage(t *testing.T) {
+	dir := t.TempDir()
+	if err := initWorkdir(dir, false, "empirical", "en", "MyJournal", initOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultLang(&config.Config{WorkDir: dir}); got != "en" {
+		t.Errorf("inferred %s", got)
+	}
+	if got := defaultLang(&config.Config{WorkDir: dir, Lang: "zh"}); got != "zh" {
+		t.Errorf("configured %s", got)
+	}
+	path := lint.SpecPath(dir, "empirical", "en")
+	if err := refreshProject(dir, false, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "MyJournal") {
+		t.Errorf("journal lost: %v", err)
+	}
+	if err := os.WriteFile(path, append(data, []byte("\n# local changes\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := initWorkdir(dir, false, "review", "zh", "", initOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := refreshProject(dir, false, false); err != nil {
+			t.Fatal(err)
+		}
+		data, err = os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), "# local changes") {
+			t.Fatalf("edits lost: %v", err)
+		}
+	}
+}
+
+func TestReserveStamp(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	first, release, err := reserveStamp(dir, "draft", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, release2, err := reserveStamp(dir, "draft", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release2()
+	if second == first {
+		t.Fatal("concurrent batches collide")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "draft_"+first+".restore.json"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	third, release3, err := reserveStamp(dir, "draft", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release3()
+	if third == first || third == second {
+		t.Fatal("overwrote previous batch")
+	}
+}
+
+func TestReviewProvenance(t *testing.T) {
+	st := newTestStoreCmd(t)
+	path := filepath.Join(t.TempDir(), "data.json")
+	for _, input := range []string{`{"title":"X","abstract":"AI text","abstractSource":"ai","doi":"10.1/x","authors":["Lee"],"year":2020}`, `{"title":"X","doi":"10.1/x"}`} {
+		if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := newLibAddCmd(&deps{store: st})
+		cmd.SetArgs([]string{path, "--allow-no-abstract"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := st.GetByDOI("10.1/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(got)
+	if err != nil || !strings.Contains(string(data), `"abstractSource":"ai"`) || !strings.Contains(string(data), `"authorsSource":"manual"`) || !strings.Contains(string(data), `"yearSource":"manual"`) {
+		t.Fatalf("metadata sources: %s %v", data, err)
+	}
+}
+
+func TestReviewStrictUnresolved(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "draft.md")
+	if err := os.WriteFile(path, []byte("test [@XYZ]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newManuscriptCmd(&deps{cfg: &config.Config{WorkDir: dir}, store: newTestStoreCmd(t)})
+	cmd.SetArgs([]string{path, "--strict"})
+	if err := cmd.Execute(); exitCodeOf(err) != 1 {
+		t.Fatalf("strict returned %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "outputs")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected outputs: %v", err)
+	}
+}
+
+func TestReviewAISummarySkipped(t *testing.T) {
+	cfg, st, path, key := round2ScoringFixture(t)
+	if _, _, err := st.UpsertPaper(model.Paper{Title: "Study", DOI: "10.1/probe", Abstract: "Generated", AbstractSource: "ai"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("Claim [@"+key+"]."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cr := runCitationRelevance(t.Context(), []string{path}, st, cfg, lint.DefaultSpec())
+	if len(cr.Results) != 0 {
+		t.Fatal("AI generated abstract scored as evidence")
+	}
+}
+
+func TestReviewSearchRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.json")
+	opts := core.SearchOptions{Sources: []string{"a"}, MaxResults: 2}
+	res := model.NewSearchResult()
+	res.Errors = append(res.Errors, model.SourceError{Source: "a", Error: "sensitive URL"})
+	if err := writeSearchRecord(path, "query", opts, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSearchRecord(path, "other", opts, res); err == nil {
+		t.Fatal("overwrote previous search")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !json.Valid(data) || !strings.Contains(string(data), "query") || strings.Contains(string(data), "sensitive URL") {
+		t.Fatalf("unexpected record %q %v", data, err)
+	}
+}
+
+func TestLibraryManuscriptRestoreRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	d := &deps{cfg: &config.Config{WorkDir: dir, Lang: "en"}, store: newTestStoreCmd(t)}
+	input := filepath.Join(dir, "papers.json")
+	if err := os.WriteFile(input, []byte(`[{"title":"Editorial","authors":["Li"],"year":2024,"abstract":"A"},{"title":"Editorial","authors":["Wang"],"year":2025,"abstract":"B"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newLibAddCmd(d)
+	cmd.SetArgs([]string{input})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := d.store.AllPapers()
+	if err != nil || len(ps) != 2 {
+		t.Fatalf("library: %v %v", ps, err)
+	}
+	keys := ps[0].CiteKey + ", " + ps[1].CiteKey
+	path := filepath.Join(dir, "draft.md")
+	src := "\uFEFF正文\r\n\r\n[@" + keys + " ]\r\n"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmdArgs := range [][]string{{"verify", path, "--rule", "R5.6", "--no-md", "--strict"}, {"manuscript", path, "--strict"}, {"export", "--keys", keys, "-f", "text"}} {
+		root := newRootCmd(d)
+		root.SetArgs(cmdArgs)
+		if err := root.Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "outputs", "*.md"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files %v %v", files, err)
+	}
+	md, err := os.ReadFile(files[0])
+	if err != nil || !strings.Contains(string(md), "Li") || !strings.Contains(string(md), "Wang") || !strings.Contains(string(md), "# References") {
+		t.Fatalf("formatted: %s %v", md, err)
+	}
+	base := strings.TrimSuffix(files[0], ".md")
+	for ext, marker := range map[string]string{".bib": "title = {Editorial}", ".ris": "TY  -"} {
+		data, err := os.ReadFile(base + ext)
+		if err != nil || strings.Count(string(data), marker) != 2 || !strings.Contains(string(data), "Li") || !strings.Contains(string(data), "Wang") {
+			t.Fatalf("export %s: %s %v", ext, data, err)
+		}
+	}
+	restore := newRestoreCmd()
+	restore.SetArgs([]string{files[0]})
+	if err := restore.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(defaultDraftPath(files[0])); err != nil || string(got) != src {
+		t.Fatalf("restored %q %v", got, err)
+	}
+}
+
+func TestVerifyReportProtectsInput(t *testing.T) {
+	dir := t.TempDir()
+	d := &deps{cfg: &config.Config{WorkDir: dir, Lang: "en"}, store: newTestStoreCmd(t)}
+	if err := os.Mkdir(filepath.Join(dir, "outputs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "outputs", defaultVerifyReportName)
+	other := filepath.Join(dir, "other.md")
+	for _, path := range []string{src, other} {
+		if err := os.WriteFile(path, []byte("draft"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, flags := range [][]string{nil, {"--md", src}, {"--md", other}} {
+		cmd := newRootCmd(d)
+		cmd.SetArgs(append([]string{"verify", other, src, "--rule", "R5.6"}, flags...))
+		var param *paramError
+		if err := cmd.Execute(); !errors.As(err, &param) {
+			t.Errorf("expected conflict for %v, got %v", flags, err)
+		}
+		for _, path := range []string{src, other} {
+			if b, err := os.ReadFile(path); err != nil || string(b) != "draft" {
+				t.Fatalf("overwrote %s", path)
+			}
+		}
 	}
 }

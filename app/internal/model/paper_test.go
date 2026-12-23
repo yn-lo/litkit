@@ -71,3 +71,16 @@ func TestPaper_HasAbstract(t *testing.T) {
 func startsWith(s, prefix string) bool {
 	return len(s) >= len(prefix) && s[:len(prefix)] == prefix
 }
+
+func TestPaperFieldSources(t *testing.T) {
+	p := Paper{Abstract: "text", Source: "crossref", Authors: []Author{{Family: "Lee"}}, Year: 2024, AbstractSource: "openalex"}
+	p.SetFieldSources()
+	if p.AbstractSource != "openalex" || p.AuthorsSource != "crossref" || p.YearSource != "crossref" {
+		t.Fatal(p)
+	}
+	p = Paper{Source: "manual", Abstract: "text"}
+	p.SetFieldSources()
+	if p.Summarize().AbstractSource != "manual" || p.AuthorsSource != "" || p.YearSource != "" {
+		t.Fatal(p)
+	}
+}

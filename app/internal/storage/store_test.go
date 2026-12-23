@@ -519,19 +519,16 @@ func TestUpsertPaper_UpdateKeepsOldValueForEmptyFields(t *testing.T) {
 	}
 }
 
-func TestUpsertPapers_ReturnsNewCount(t *testing.T) {
+func TestUpsertPapers_ReturnsKeysAndInserted(t *testing.T) {
 	s := newTestStore(t)
 	papers := []model.Paper{
 		paper("A", "10.1/a"),
 		paper("B", "10.1/b"),
 		paper("A2", "10.1/a"), // 与 A 同 DOI
 	}
-	n, err := s.UpsertPapers(papers)
-	if err != nil {
-		t.Fatalf("UpsertPapers: %v", err)
-	}
-	if n != 2 {
-		t.Fatalf("应新增 2 篇（A、B），got %d", n)
+	rows, err := s.UpsertPapers(papers)
+	if err != nil || len(rows) != 3 || !rows[0].Inserted || !rows[1].Inserted || rows[2].Inserted || rows[0].CiteKey == "" || rows[0].CiteKey != rows[2].CiteKey {
+		t.Fatalf("批量写入结果不正确: %+v %v", rows, err)
 	}
 }
 
@@ -1079,4 +1076,28 @@ func TestForget_CascadesToRefsAndScores(t *testing.T) {
 	if cs != nil {
 		t.Fatal("论文删除后 citation_scores 应级联删除")
 	}
+}
+
+func TestConcurrentOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DefaultDBName)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			<-start
+			st, err := Open(path)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = st.Close() }()
+			var timeout, keys int
+			var mode string
+			if err := st.db.QueryRow("SELECT timeout, foreign_keys, journal_mode FROM pragma_busy_timeout, pragma_foreign_keys, pragma_journal_mode").Scan(&timeout, &keys, &mode); err != nil || timeout != busyTimeoutMS || keys != 1 || mode != "wal" {
+				t.Errorf("init %d %d %s: %v", timeout, keys, mode, err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
 }

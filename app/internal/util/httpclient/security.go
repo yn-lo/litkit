@@ -39,7 +39,7 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("ff00::/8"),
 }
 
-type privateTargetKey struct{}
+type targetIPsKey struct{}
 type proxyHostKey struct{}
 
 type hostResolver interface {
@@ -83,7 +83,7 @@ func (c *Client) withSSRFProtection(allowedPrivateHosts []string, resolver hostR
 		if len(via) >= maxRedirects {
 			return fmt.Errorf("stopped after %d redirects", maxRedirects)
 		}
-		if err := validateTarget(req, allowed, resolver); err != nil {
+		if _, err := validateTarget(req, allowed, resolver); err != nil {
 			return err
 		}
 		if previousRedirect != nil {
@@ -108,29 +108,41 @@ func protectTransportDial(tr *http.Transport) *http.Transport {
 		dial = (&net.Dialer{}).DialContext
 	}
 	tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, _, err := net.SplitHostPort(address)
+		host, port, err := net.SplitHostPort(address)
 		if err != nil {
 			return nil, fmt.Errorf("SSRF 防护：非法拨号地址: %w", err)
 		}
-		trustedPrivate, _ := ctx.Value(privateTargetKey{}).(bool)
 		trustedProxy, _ := ctx.Value(proxyHostKey{}).(string)
-		if !trustedPrivate && canonicalHost(host) != trustedProxy {
-			if err := validateResolvedHost(host); err != nil {
-				return nil, err
+		if trustedProxy != "" && canonicalHost(host) == trustedProxy {
+			return dial(ctx, network, address)
+		}
+		ips, ok := ctx.Value(targetIPsKey{}).([]netip.Addr)
+		if !ok {
+			return nil, fmt.Errorf("SSRF 防护：缺少目标地址校验结果")
+		}
+		if len(ips) == 0 { // 仅显式信任的主机可直接拨号。
+			return dial(ctx, network, address)
+		}
+		// DialContext 收到的是域名。固定到已校验的 IP，避免再次解析，保留原请求的 Host 和 TLS SNI。
+		for _, ip := range ips {
+			var conn net.Conn
+			conn, err = dial(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil || ctx.Err() != nil {
+				return conn, err
 			}
 		}
-		return dial(ctx, network, address)
+		return nil, err
 	}
 	return tr
 }
 
 func (t *secureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if err := validateTarget(req, t.allowed, t.resolver); err != nil {
+	ips, err := validateTarget(req, t.allowed, t.resolver)
+	if err != nil {
 		return nil, err
 	}
-	trustedPrivate := t.allowed[canonicalHost(req.URL.Hostname())]
-	ctx := context.WithValue(req.Context(), privateTargetKey{}, trustedPrivate)
-	if tr, ok := t.base.(*http.Transport); ok {
+	ctx := context.WithValue(req.Context(), targetIPsKey{}, ips)
+	if tr, ok := t.base.(*http.Transport); ok && tr.Proxy != nil {
 		if proxy, err := tr.Proxy(req); err == nil && proxy != nil {
 			ctx = context.WithValue(ctx, proxyHostKey{}, canonicalHost(proxy.Hostname()))
 		}
@@ -138,47 +150,39 @@ func (t *secureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(req.WithContext(ctx))
 }
 
-func validateTarget(req *http.Request, allowed map[string]bool, resolver hostResolver) error {
+func validateTarget(req *http.Request, allowed map[string]bool, resolver hostResolver) ([]netip.Addr, error) {
 	if req.URL == nil {
-		return fmt.Errorf("SSRF 防护：请求缺少 URL")
+		return nil, fmt.Errorf("SSRF 防护：请求缺少 URL")
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-		return fmt.Errorf("SSRF 防护：仅允许 http/https，got %q", req.URL.Scheme)
+		return nil, fmt.Errorf("SSRF 防护：仅允许 http/https，got %q", req.URL.Scheme)
 	}
 	if req.URL.User != nil {
-		return fmt.Errorf("SSRF 防护：URL 不得包含用户凭据")
+		return nil, fmt.Errorf("SSRF 防护：URL 不得包含用户凭据")
 	}
 	host := canonicalHost(req.URL.Hostname())
 	if host == "" {
-		return fmt.Errorf("SSRF 防护：URL 缺少主机名")
+		return nil, fmt.Errorf("SSRF 防护：URL 缺少主机名")
 	}
 	if allowed[host] {
-		return nil
+		return nil, nil
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
-		return validateIP(ip)
+		return []netip.Addr{ip}, validateIP(ip)
 	}
 	ips, err := resolver.LookupNetIP(req.Context(), "ip", host)
 	if err != nil {
-		return fmt.Errorf("SSRF 防护：解析主机 %s 失败: %w", host, err)
+		return nil, fmt.Errorf("SSRF 防护：解析主机 %s 失败: %w", host, err)
 	}
 	if len(ips) == 0 {
-		return fmt.Errorf("SSRF 防护：主机 %s 未解析出 IP", host)
+		return nil, fmt.Errorf("SSRF 防护：主机 %s 未解析出 IP", host)
 	}
 	for _, ip := range ips {
 		if err := validateIP(ip); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
-}
-
-func validateResolvedHost(host string) error {
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return fmt.Errorf("SSRF 防护：拨号地址不是 IP 字面量: %s", host)
-	}
-	return validateIP(ip)
+	return ips, nil
 }
 
 func validateIP(ip netip.Addr) error {

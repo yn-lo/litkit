@@ -17,6 +17,8 @@ litkit search "<中文关键词>" -s crossref,doaj     # 中文文献
 | `--years` | `3` | 最近 N 年 |
 | `--since` | - | 起始年份（优先于 --years） |
 | `-y, --year` | - | 精确单年过滤 |
+| `--record PATH` | 关 | 保存检索条件和结果到新 JSON 文件 |
+| `--allow-no-abstract` | 关 | 保留并允许缺摘要入库，不能与 `--keep-no-abstract` 同用 |
 | `--keep-no-abstract` | 关 | 保留无摘要论文（默认过滤） |
 | `--exclude` | - | 排除词（标题/摘要命中即剔除，先排除后入库） |
 | `--no-store` | 关 | 探索模式：只检索不入库（citeKey 为空） |
@@ -57,7 +59,7 @@ litkit lib get Kxq Abc        # 按 citeKey 取完整元数据（含摘要）—
 litkit lib list               # 列出文献（精简视图）
 litkit lib search "<关键词>"   # 按标题/作者搜索
 litkit lib add --doi 10.1000/xyz         # 标识符反查入库（也支持 --pmid / --arxiv）
-litkit lib add -               # 手动录入：从 stdin 读 JSON（必填 title + abstract）
+litkit lib add -               # 手动录入：从 stdin 读 JSON（必填 title，默认要求 abstract）
 litkit lib stats              # 库统计
 litkit lib path               # 库文件路径
 litkit lib rm Kxq             # 删除文献（连带清理已下载 PDF）
@@ -70,10 +72,10 @@ litkit fetch Kxq              # 或 litkit fetch 10.1000/xyz
 ```
 
 默认基于摘要写作。仅当需要核对具体实验细节/原文数据时取全文：
-Unpaywall OA → Sci-Hub 兜底 → PDF 落盘 `WORK_DIR/downloads/<citeKey>.pdf` → 全文入库缓存。
-需 `LITKIT_UNPAYWALL_EMAIL`；库中已有缓存时零网络返回。
+Unpaywall OA → 可选 Sci-Hub（配置 `LITKIT_SCI_HUB_URL` 后启用） → PDF 落盘 `WORK_DIR/downloads/<citeKey>.pdf` → 全文入库缓存。
+OA 需 `LITKIT_UNPAYWALL_EMAIL`；库中已有缓存时零网络返回。
 
 ## 注意事项
 
-- 无摘要的论文默认过滤（`--keep-no-abstract` 可保留）；入库元数据必须含摘要
+- 无摘要的论文默认过滤（`--keep-no-abstract` 可保留）；使用 `--allow-no-abstract` 才允许缺摘要入库
 - 检索本身不下载 PDF、不抽取全文（全文由 `litkit fetch` 单独按需触发）

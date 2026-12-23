@@ -54,7 +54,13 @@ type crossrefWork struct {
 	Issue          string             `json:"issue"`
 	Page           string             `json:"page"`
 	URL            string             `json:"URL"`
-	UpdatedBy      []CrossrefUpdate   `json:"updated-by"`
+	Relation       struct {
+		PreprintOf []struct {
+			Type string `json:"id-type"`
+			ID   string `json:"id"`
+		} `json:"is-preprint-of"`
+	} `json:"relation"`
+	UpdatedBy []CrossrefUpdate `json:"updated-by"`
 }
 
 // CrossrefUpdate 一条更新声明（updated-by）：撤稿/更正等。
@@ -138,6 +144,13 @@ func crossrefWorkToPaper(w crossrefWork) model.Paper {
 		URL:      w.URL,
 		Source:   "crossref",
 	}
+	for _, rel := range w.Relation.PreprintOf {
+		if strings.EqualFold(rel.Type, "doi") && strings.HasPrefix(rel.ID, "10.") && strings.Contains(rel.ID, "/") {
+			p.PublishedDOI = strings.ToLower(strings.TrimSpace(rel.ID))
+			p.DocType = model.DocTypePreprint
+			break
+		}
+	}
 	if len(w.Issued.DateParts) > 0 && len(w.Issued.DateParts[0]) > 0 {
 		p.Year = w.Issued.DateParts[0][0]
 	}
@@ -164,18 +177,6 @@ func ParseCrossrefWork(data []byte) (model.Paper, []CrossrefUpdate, error) {
 		return model.Paper{}, nil, err
 	}
 	return crossrefWorkToPaper(r.Message), r.Message.UpdatedBy, nil
-}
-
-// ParseCrossrefSearchFirst 解析 /works 检索响应并返回首条；无结果返回 ok=false。
-func ParseCrossrefSearchFirst(data []byte) (model.Paper, bool, error) {
-	var r crossrefSearchResponse
-	if err := json.Unmarshal(data, &r); err != nil {
-		return model.Paper{}, false, err
-	}
-	if len(r.Message.Items) == 0 {
-		return model.Paper{}, false, nil
-	}
-	return crossrefWorkToPaper(r.Message.Items[0]), true, nil
 }
 
 func firstString(ss []string) string {

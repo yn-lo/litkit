@@ -52,13 +52,14 @@ type biorxivMessage struct {
 }
 
 type biorxivEntry struct {
-	DOI      string `json:"doi"`
-	Title    string `json:"title"`
-	Authors  string `json:"authors"`
-	Date     string `json:"date"`
-	Category string `json:"category"`
-	Abstract string `json:"abstract"`
-	Server   string `json:"server"`
+	Published string `json:"published"`
+	DOI       string `json:"doi"`
+	Title     string `json:"title"`
+	Authors   string `json:"authors"`
+	Date      string `json:"date"`
+	Category  string `json:"category"`
+	Abstract  string `json:"abstract"`
+	Server    string `json:"server"`
 }
 
 // biorxivFetchWindow 单次拉取窗口：API 无关键词端点，窗口取默认拉取条数
@@ -100,11 +101,7 @@ func (b *BiorxivSource) Search(ctx context.Context, query string, opts SearchOpt
 		return nil, fmt.Errorf("biorxiv search: %w", err)
 	}
 	papers = filterBiorxivByKeyword(papers, query)
-	if opts.Year != 0 {
-		papers = filterByYear(papers, opts.Year)
-	} else if opts.Since != 0 {
-		papers = filterSince(papers, opts.Since)
-	}
+	papers = opts.FilterYears(papers)
 	if limit := opts.MaxResults; limit > 0 && len(papers) > limit {
 		papers = papers[:limit]
 	}
@@ -135,6 +132,9 @@ func parseBiorxivJSON(data []byte, server string) ([]model.Paper, error) {
 			Authors:  parseBiorxivAuthors(e.Authors),
 			Source:   server,
 			DocType:  DocTypePreprint,
+		}
+		if doi := strings.TrimSpace(e.Published); strings.HasPrefix(doi, "10.") && strings.Contains(doi, "/") {
+			p.PublishedDOI = strings.ToLower(doi)
 		}
 		if p.DOI != "" {
 			p.URL = fmt.Sprintf("https://www.%s.org/content/%s", server, p.DOI)

@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -66,17 +67,26 @@ func run() int {
 		return 1
 	}
 	defer d.Close()
-	if err := newRootCmd(d).Execute(); err != nil {
-		var pe *paramError
-		if errors.As(err, &pe) {
-			fmt.Fprintln(os.Stderr, "错误:", pe.msg)
-		} else {
-			var ee *exitError
-			if !errors.As(err, &ee) {
-				fmt.Fprintln(os.Stderr, "错误:", err.Error())
+	root := newRootCmd(d)
+	if err := root.Execute(); err != nil {
+		code := exitCodeOf(err)
+		asJSON, _ := root.PersistentFlags().GetBool("json-errors")
+		var ee *exitError
+		if asJSON {
+			kind := "runtime_error"
+			switch {
+			case code == 2:
+				kind = "invalid_argument"
+			case code == exitCodePartialFailure:
+				kind = "partial_failure"
+			case errors.As(err, &ee):
+				kind = "check_failed"
 			}
+			_ = json.NewEncoder(os.Stderr).Encode(map[string]any{"code": kind, "exitCode": code, "message": err.Error()})
+		} else if !errors.As(err, &ee) {
+			fmt.Fprintln(os.Stderr, "错误:", err.Error())
 		}
-		return exitCodeOf(err)
+		return code
 	}
 	return 0
 }
@@ -111,11 +121,13 @@ func newRootCmd(d *deps) *cobra.Command {
 		},
 	}
 	// flag 解析错误同属参数错误（退出码 2），与 paramError 契约一致。
+	root.PersistentFlags().Bool("json-errors", false, "将命令错误以含 code、exitCode、message 的 JSON 写入 stderr")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &paramError{msg: err.Error()}
 	})
 	root.AddCommand(
 		newInitCmd(d.cfg),
+		newSpecCmd(d.cfg),
 		newSearchCmd(d),
 		newSourcesCmd(d.registry, d.cfg),
 		newMetadataCmd(d.fetcher),

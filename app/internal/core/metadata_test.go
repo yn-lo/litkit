@@ -311,11 +311,11 @@ func TestMetadataFetch_Title(t *testing.T) {
 			t.Errorf("请求路径不符：got %q", r.URL.Path)
 		}
 		q := r.URL.Query()
-		if q.Get("query.bibliographic") != "graph neural networks" {
+		if q.Get("query.bibliographic") != "graph neural networks: a review" {
 			t.Errorf("query.bibliographic 不符：got %q", q.Get("query.bibliographic"))
 		}
-		if q.Get("rows") != "1" {
-			t.Errorf("rows 应为 1：got %q", q.Get("rows"))
+		if q.Get("rows") != "5" {
+			t.Errorf("rows 应为 5：got %q", q.Get("rows"))
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(crossrefSearchSample))
@@ -325,14 +325,14 @@ func TestMetadataFetch_Title(t *testing.T) {
 	f := newMetadataFetcher()
 	f.CrossrefBase = srv.URL
 
-	p, err := f.Fetch(context.Background(), "title", "graph neural networks")
+	p, err := f.Fetch(context.Background(), "title", "graph neural networks: a review")
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
 	if p == nil {
 		t.Fatal("应命中返回论文")
 	}
-	// 应取 items[0]（标题与查询相似，通过校验）
+	// 应取 items[0]（完整标题匹配）
 	if p.Title != "Graph Neural Networks: A Review" {
 		t.Errorf("Title（应取第一条）：got %q", p.Title)
 	}
@@ -539,5 +539,48 @@ func TestMetadataFetch_DOI_abstractBackfillFailsClosed(t *testing.T) {
 	}
 	if p == nil || p.Abstract != "" {
 		t.Fatalf("应返回无摘要论文，got %+v", p)
+	}
+}
+
+func TestReviewUnknownRetraction(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	f := newMetadataFetcher()
+	f.CrossrefBase = srv.URL
+	if _, err := f.CheckRetraction(t.Context(), "10.1/missing"); err == nil {
+		t.Fatal("404 counted as verified")
+	}
+}
+
+func TestMetadataIdentity(t *testing.T) {
+	const title = "Attention Is All You Need"
+	const near = `{"title":["Is Attention All You Need?"],"DOI":"10.1234/near","abstract":"near"}`
+	const exact = `{"title":["Attention Is All You Need"],"DOI":"10.1234/right","abstract":"exact"}`
+	for _, tc := range []struct{ kind, input, body, want string }{
+		{"title", title, `{"message":{"items":[` + near + `]}}`, ""},
+		{"title", title, `{"message":{"items":[{"title":["Attention Is All You Need: An Analysis Of The Valuation Of Artificial Intelligence Tokens"],"DOI":"10.2139/ssrn.4993784"}]}}`, ""},
+		{"title", title, `{"message":{"items":[` + near + `,` + exact + `]}}`, "10.1234/right"},
+		{"title", title, `{"message":{"items":[` + exact + `,` + strings.Replace(exact, "right", "other", 1) + `]}}`, ""},
+		{"doi", "10.1000/other", crossrefWorkSample, ""},
+		{"pmid", "99999", pubmedEFetchSample, ""},
+		{"arxiv", "1706.03762", arxivEntrySample, ""},
+		{"arxiv", "2001.00001v2", arxivEntrySample, "10.5555/123"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(tc.body)) }))
+			defer srv.Close()
+			f := newMetadataFetcher()
+			f.CrossrefBase, f.EutilsBase, f.ArxivBase, f.OpenAlexBase = srv.URL, srv.URL, srv.URL, ""
+			p, err := f.Fetch(t.Context(), tc.kind, tc.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p == nil && tc.want != "" {
+				t.Fatalf("missing %s", tc.want)
+			}
+			if p != nil && (tc.want == "" || p.DOI != tc.want) {
+				t.Fatalf("got %q (%s), want %q", p.Title, p.DOI, tc.want)
+			}
+		})
 	}
 }

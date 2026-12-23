@@ -1,4 +1,4 @@
-# 观察性研究单一事实源
+# 项目研究事实（按研究设计选择适用字段）
 # 用法：复制为项目文件，逐项填写；未确定项保持 null 或空串，禁止编造。
 # 方案与 ICF 中的数字、日期、联系人必须从此表取数。
 
@@ -39,13 +39,13 @@ population:
   withdrawal: ""
 
 retrospective:
-  is_retrospective: false
+  is_retrospective: null
   index_date: ""            # 索引日期
   observation_window: ""    # 观察窗
   data_freeze_date: ""      # 数据冻结日
   chart_review_window: ""   # 病历/数据库抽取时间范围
   data_sources: []          # EMR/EHR/医保/登记/监测
-  consent_waiver: false
+  consent_waiver: null
   waiver_reason: ""
 
 variables:
@@ -73,7 +73,7 @@ sample_size:
 procedures:
   visits: []                # 每项建议含 name、window、assessments
   biospecimens:
-    collected: false
+    collected: null
     types: []
     volume_per_draw: ""
     draws: null
@@ -96,6 +96,7 @@ ethics:
   ec_name: ""
   ec_phone: ""
   approval_status: ""
+  approval_number: ""
   consent_process: ""
   privacy_measures: ""
   data_retention: ""
@@ -105,3 +106,19 @@ contacts:
   pi: ""
   research_contact: ""
   phone_24h: ""
+
+participants:
+  screened: null
+  included: null
+  excluded: null
+  analyzed: null
+
+# 记录 litkit-stat 等工具生成的结果路径和来源，无需复制原始个体数据。
+statistical_results:
+  source: ""
+  command: ""
+  verified: false
+
+funding:
+  project_name: ""
+  grant_number: ""

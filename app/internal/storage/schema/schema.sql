@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS papers (
     paper_id   TEXT NOT NULL DEFAULT '',
     title      TEXT NOT NULL,
     authors    TEXT NOT NULL DEFAULT '[]',  -- JSON 数组 [{"given","family"}]
+    abstract_source TEXT NOT NULL DEFAULT '',
+    authors_source TEXT NOT NULL DEFAULT '',
+    year_source TEXT NOT NULL DEFAULT '',
+    published_doi TEXT NOT NULL DEFAULT '',
     abstract   TEXT NOT NULL DEFAULT '',
     year       INTEGER NOT NULL DEFAULT 0,
     venue      TEXT NOT NULL DEFAULT '',

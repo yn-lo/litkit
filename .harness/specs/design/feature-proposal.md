@@ -11,7 +11,7 @@ owner: litkit-core
 ## 目标
 
 让 litkit 以与论文相同的工作流支持学术标书：AI 按标书模板撰写（事前指导），
-`litkit init --type proposal` 写入标书撰写硬性规定（spec yaml 顶部注释），`litkit verify` 事后机械校验
+`litkit init --type proposal` 写入标书规范字段，`litkit verify` 事后机械校验
 （章节结构 / 字数区间 / 引用模式 / 占位符）。**不新建标书子系统**，
 复用 lint 的 preset 机制：标书 = 一种新的 manuscript 类型 preset（yaml 阈值切换，规则代码单套）。
 
@@ -20,7 +20,7 @@ owner: litkit-core
 ### 包含
 - 新 preset：`--type proposal`（科研课题申请书，如院内基金、省自然等）
   - 内置模板 `templates/proposal-zh/manuscript-spec.yaml`：章节树 + 每节字数区间 + 引用模式
-    + 顶部「撰写硬性规定」注释（标书模式的规定写在此处，不渲染进 AGENTS.md——见 [feature-lint.md](feature-lint.md)）
+    + 标书写作偏好与摘要策略，见 [feature-lint.md](feature-lint.md)
 - manuscript-spec.yaml 新增字段 `citation_mode: inline|endnote`
   - `inline`：论文模式（正文内联引用，默认，向后兼容）
   - `endnote`：标书模式（正文不出现内联引用标记，参考文献统一置于报告正文末尾）
@@ -50,7 +50,7 @@ owner: litkit-core
 ### internal/lint
 - `spec.go`：ManuscriptSpec 增加 `CitationMode` 字段与校验、默认值（inline）
 - `templates/proposal-zh/manuscript-spec.yaml`（go:embed）：proposal 章节树与阈值
-- `templates/proposal-zh/manuscript-spec.yaml` 顶部注释补 proposal 分支规定（引用模式、占位符祈使句）
+- `templates/proposal-zh/manuscript-spec.yaml` 通过 `citation_mode` 配置引用模式，注释说明占位符用法
 - `verify.go`：R10.x 规则函数注册，按 `type == proposal` 与 `citation_mode` 启用
 - `init`：`--spec` 参数读取外部 yaml（覆盖内置 preset）——**未实现，保留为后续设计**
 

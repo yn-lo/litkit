@@ -109,7 +109,14 @@ func countViolations(rep *Report, ruleByID map[string]Rule) (total, aCount, sCou
 			if v.Fixable {
 				fixable++
 			}
-			switch ruleByID[v.RuleID].Method {
+			method := ruleByID[v.RuleID].Method
+			switch v.Level {
+			case LevelWarning:
+				method = MethodS
+			case LevelError:
+				method = MethodA
+			}
+			switch method {
 			case MethodA:
 				aCount++
 			case MethodS:
@@ -264,13 +271,17 @@ func writeCitationRefs(b *strings.Builder, cr *CitationRelevanceReport) {
 		return
 	}
 	writef(b, "- 参与模型：%s\n", strings.Join(cr.Models, "、"))
-	writef(b, "- 评分条目：%d\n\n", len(cr.Results))
+	writef(b, "- 共 %d 个引用句与文献组合，已评分 %d，跳过 %d（含 AI 摘要 %d），未确认 %d\n\n", cr.Total, cr.Scored, cr.Skipped, cr.SkippedAI, cr.Unconfirmed)
 	if len(cr.Results) == 0 {
 		b.WriteString("本次没有可评分的引用。\n\n")
 		return
 	}
 	b.WriteString("| 文件 | 行 | 引用 | 吻合度 | 一致率 | 提示 |\n|---|---|---|---|---|---|\n")
 	for _, it := range cr.Results {
+		if it.Insufficient {
+			writef(b, "| %s | %s | %s | — | — | 模型成功数不足 |\n", mdCell(it.File), lineCell(it.Line), mdCell(it.CiteKey))
+			continue
+		}
 		writef(b, "| %s | %s | %s | %.2f | %.2f | %s |\n",
 			mdCell(it.File), lineCell(it.Line), mdCell(it.CiteKey),
 			it.MeanScore, it.Consensus, mdCell(citationFlags(it)))
@@ -281,6 +292,9 @@ func writeCitationRefs(b *strings.Builder, cr *CitationRelevanceReport) {
 // citationFlags 汇总单条评分的提示标记。
 func citationFlags(it CitationRelevanceItem) string {
 	var flags []string
+	if it.AbstractSource == "manual" {
+		flags = append(flags, "人工整理摘要，需核对原文")
+	}
 	if it.ScoredModels == 0 {
 		flags = append(flags, "模型全部失败")
 	}

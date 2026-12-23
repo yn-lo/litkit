@@ -97,20 +97,17 @@ func PapersDirPath(dir, paperType, lang string) string {
 	return filepath.Join(dir, LitkitDir, TypeLangDir(paperType, lang))
 }
 
-// SetSpecJournal 只更新 manuscript-spec.yaml 的 journal 字段，保留模板注释。
-//
-// 模板顶部注释是撰写规定的单一事实源（AI 必读），yaml.Marshal 写回会整段丢弃，
-// 因此 --journal 按行替换而非重新序列化。
-func SetSpecJournal(path, journal string) error {
+// SetSpecField 仅调整顶层期刊或子类型，保留其余模板注释和用户字段。
+func SetSpecField(path, field, value string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("lint: read spec %s: %w", path, err)
 	}
 	lines := strings.Split(string(data), "\n")
-	val := "journal: " + strconv.Quote(journal)
+	val := field + ": " + strconv.Quote(value)
 	replaced := false
 	for i, ln := range lines {
-		if strings.HasPrefix(strings.TrimSpace(ln), "journal:") {
+		if strings.HasPrefix(ln, field+":") {
 			lines[i] = val
 			replaced = true
 			break
@@ -123,6 +120,9 @@ func SetSpecJournal(path, journal string) error {
 	if !strings.HasSuffix(out, "\n") {
 		out += "\n"
 	}
+	if _, err := decodeSpec([]byte(out)); err != nil {
+		return err
+	}
 	if err := os.WriteFile(path, []byte(out), harnessFilePerm); err != nil {
 		return fmt.Errorf("lint: write spec %s: %w", path, err)
 	}
@@ -131,7 +131,12 @@ func SetSpecJournal(path, journal string) error {
 
 // WriteSpec 序列化 spec 写回 yaml（会丢弃模板注释，仅用于测试/无注释场景）。
 func WriteSpec(path string, spec *ManuscriptSpec) error {
-	data, err := yaml.Marshal(spec)
+	out := *spec
+	// 空列表显式停用预设，省略空字段后仍需保留这一语义。
+	if out.BoastWords != nil && len(out.BoastWords) == 0 {
+		out.BoastPreset = ""
+	}
+	data, err := yaml.Marshal(out)
 	if err != nil {
 		return fmt.Errorf("lint: marshal spec: %w", err)
 	}
@@ -236,19 +241,16 @@ func LoadDefaultSpec(paperType, lang string) (*ManuscriptSpec, error) {
 
 	data, err := templatesFS.ReadFile(tmpl)
 	if err != nil {
-		return nil, fmt.Errorf("lint: 默认模板 %s 不存在: %w", tmpl, err)
+		return nil, fmt.Errorf("未提供 %s/%s 模板（book 和 proposal 目前仅支持 zh）", paperType, lang)
 	}
-	var spec ManuscriptSpec
-	if err := yaml.Unmarshal(data, &spec); err != nil {
+	spec, err := decodeSpec(data)
+	if err != nil {
 		return nil, fmt.Errorf("lint: 解析默认模板 %s: %w", tmpl, err)
 	}
 	if spec.PaperType != paperType || spec.Lang != lang {
 		return nil, fmt.Errorf("lint: 默认模板 %s 类型/语言与路径不一致", tmpl)
 	}
-	if err := spec.Validate(); err != nil {
-		return nil, fmt.Errorf("lint: 默认模板 %s 无效: %w", tmpl, err)
-	}
-	return &spec, nil
+	return spec, nil
 }
 
 // RootAgentsContent 返回 embed 模板中的根 AGENTS.md 内容。
@@ -263,4 +265,9 @@ func RootAgentsContent() (string, error) {
 // InitSkills 生成 Agent Skills 文件（.agents/skills/ 目录，仓库级标准位置，AI 工具自动扫描发现）。
 func InitSkills(dir string, force bool) ([]string, error) {
 	return writeTemplates(dir, SkillsSubDir, skillFiles, force)
+}
+
+// InitStudyFacts 仅首次创建，研究事实始终归用户维护。
+func InitStudyFacts(dir string) ([]string, error) {
+	return writeTemplates(dir, LitkitDir, []tmplFile{{"study-facts.yaml", "templates/skills/observational-study/references/study-facts.yaml"}}, false)
 }

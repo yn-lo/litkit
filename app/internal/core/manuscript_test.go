@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"litkit/internal/model"
 )
@@ -47,7 +48,7 @@ func (f *fakeStore) UpsertPaper(p model.Paper) (string, bool, error) {
 
 // mustPaper 构造带稳定 ID 的论文（ID 由 ComputeID 生成）。
 func mustPaper(citeKey, title string, year int, authors []model.Author, doi string) model.Paper {
-	p := model.Paper{CiteKey: citeKey, Title: title, Authors: authors, Year: year, DOI: doi, DocType: model.DocTypeArticle}
+	p := model.Paper{Abstract: "sample", CiteKey: citeKey, Title: title, Authors: authors, Year: year, DOI: doi, DocType: model.DocTypeArticle}
 	p.ID = p.ComputeID()
 	return p
 }
@@ -518,20 +519,10 @@ func TestResolveManuscript_RepeatedPrefixedTokenFetchesOnce(t *testing.T) {
 	}
 }
 
-func TestExpandCiteGroups_PrefixedTokenKeepsComma(t *testing.T) {
-	// 带前缀 token 内的逗号（含于标题/DOI）不应被分组拆分
-	src := "[@a1][@title:Smith, J. 2024]"
-	got := expandCiteGroupsProtected(src)
-	if !strings.Contains(got, "[@title:Smith, J. 2024]") {
-		t.Errorf("带前缀 token 应保持原样，got %q", got)
-	}
-	if strings.Contains(got, "[@ Smith") {
-		t.Errorf("带前缀 token 不应被逗号拆分，got %q", got)
-	}
-	// 裸 token 分组行为不变（bodyCiteRe 只匹配 3-5 个纯字母的裸 citeKey）
-	got = expandCiteGroupsProtected("[@abc,def]")
-	if !strings.Contains(got, "[@abc]") || !strings.Contains(got, "[@def]") {
-		t.Errorf("裸 token 分组应拆分，got %q", got)
+func TestResolveCiteGroups_PrefixedTokenKeepsComma(t *testing.T) {
+	res, err := ResolveManuscript(t.Context(), newFakeStore(), nil, "[@title:Smith, J. 2024][@abc,def]")
+	if err != nil || len(res.Items) != 3 || res.Items[0].Token != "title:Smith, J. 2024" || res.Items[2].Token != "def" {
+		t.Fatalf("tokens: %+v %v", res, err)
 	}
 }
 
@@ -652,4 +643,46 @@ func TestReferenceDocx_fullGridTable(t *testing.T) {
 		return
 	}
 	t.Fatal("模板缺少 word/styles.xml")
+}
+
+func TestReviewCitations(t *testing.T) {
+	s := newFakeStore()
+	s.papers["AAA"] = mustPaper("AAA", "Editorial", 2024, []model.Author{{Family: "Li"}}, "")
+	s.papers["BBB"] = mustPaper("BBB", "Editorial", 2025, []model.Author{{Family: "Wang"}}, "")
+	r := process(t, s, nil, "[@AAA]. [@BBB].", "apa")
+	if len(r.Papers) != 2 || len(r.Bibliography) != 2 || !strings.Contains(r.Text, "Wang") {
+		t.Errorf("same-title references: %s", r.Text)
+	}
+	for _, k := range []string{"AAA", "BBB"} {
+		s.papers[k] = mustPaper(k, k+" trial", 2024, []model.Author{{Family: "Smith"}}, "")
+	}
+	r = process(t, s, nil, "[@AAA]. [@BBB]. [@AAA].", "apa")
+	if r.Text != "(Smith, 2024a). (Smith, 2024b). (Smith, 2024a)." {
+		t.Errorf("disambiguation: %s", r.Text)
+	}
+	src := "正文[@AAA, BBB ]\r\n\r\n[@BBB]。[@AAA,BBB]。[@AAA,ZZZ]。"
+	r = process(t, s, nil, src, "gb7714-2025")
+	if !strings.HasPrefix(r.Text, "正文[1,2]\r\n\r\n[2]。") || len(r.Unresolved) != 1 || r.Unresolved[0] != "ZZZ" {
+		t.Errorf("groups: %s, %v", r.Text, r.Unresolved)
+	}
+	r.Restore.FormattedSHA256 = sha256Hex(r.Text)
+	if got, err := RestoreDraft([]byte(r.Text), r.Restore); err != nil || string(got) != src {
+		t.Errorf("restore %q %v", got, err)
+	}
+}
+
+func TestReviewStamp(t *testing.T) {
+	now := time.Date(2026, 1, 1, 2, 3, 4, 123000000, time.UTC)
+	if got := ManuscriptStamp(now); got != "20260101_020304_123" {
+		t.Fatal(got)
+	}
+}
+
+func TestReviewMissingAbstract(t *testing.T) {
+	s := newFakeStore()
+	f := &fakeFetcher{paper: &model.Paper{Title: "missing"}}
+	res, err := ResolveManuscript(t.Context(), s, f, "[@doi:10.1/test]")
+	if err != nil || len(s.papers) > 0 || len(res.Unresolved) != 1 {
+		t.Fatalf("no abstract: %+v %v", res, err)
+	}
 }

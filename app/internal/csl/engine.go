@@ -63,6 +63,7 @@ type Engine struct {
 	vm     *goja.Runtime
 	pre    []interface{}
 	nextID int
+	marks  map[string]string
 }
 
 // NewEngine 用给定 CSL 样式创建会话。
@@ -95,7 +96,7 @@ func NewEngine(style []byte) (*Engine, error) {
 	if _, err := vm.RunProgram(engineProgram); err != nil {
 		return nil, fmt.Errorf("csl: 初始化样式失败（CSL 文件无效？）: %w", err)
 	}
-	return &Engine{vm: vm}, nil
+	return &Engine{vm: vm, marks: make(map[string]string)}, nil
 }
 
 // Add 注册条目，供后续 Cite / Bibliography 使用。
@@ -156,10 +157,7 @@ func (e *Engine) Cite(items ...Item) (string, error) {
 	return mark, nil
 }
 
-// parseCluster 解析 citeproc-js processCitationCluster 的返回值，并推进会话状态。
-//
-// 返回值形如 [returnData, [[position, rendered, citationID], ...]]；数组可能包含
-// 文档中全部已处理引用簇，必须按 citationID 匹配本次调用，不能直接取第一个。
+// parseCluster 保存所有修订。作者年份消歧可能回写此前任意一个引用簇。
 func (e *Engine) parseCluster(val goja.Value, citationID string) (string, error) {
 	arr, ok := val.Export().([]interface{})
 	if !ok || len(arr) < 2 {
@@ -172,33 +170,22 @@ func (e *Engine) parseCluster(val goja.Value, citationID string) (string, error)
 	for _, raw := range cluster {
 		entry, ok := raw.([]interface{})
 		if !ok || len(entry) < 3 {
-			continue
+			return "", fmt.Errorf("csl: 引用簇修订格式错误")
 		}
-		id, ok := entry[2].(string)
-		if !ok || id != citationID {
-			continue
+		id, idOK := entry[2].(string)
+		mark, markOK := entry[1].(string)
+		if !idOK || !markOK {
+			return "", fmt.Errorf("csl: 引用簇标识或标记不是字符串")
 		}
-		mark, ok := entry[1].(string)
-		if !ok {
-			return "", fmt.Errorf("csl: citation 标记不是字符串")
-		}
-		e.trackBibChange(arr, citationID)
-		return mark, nil
+		e.marks[id] = mark
 	}
-	return "", fmt.Errorf("csl: citation 返回值中找不到 %s", citationID)
-}
-
-// trackBibChange 在 citeproc-js 报告 bibchange 时记录本次 citationID，供后续簇排序。
-func (e *Engine) trackBibChange(arr []interface{}, citationID string) {
-	meta, ok := arr[0].(map[string]interface{})
+	mark, ok := e.marks[citationID]
 	if !ok {
-		return
+		return "", fmt.Errorf("csl: citation 返回值中找不到 %s", citationID)
 	}
-	change, ok := meta["bibchange"].(bool)
-	if !ok || !change {
-		return
-	}
-	e.pre = append(e.pre, []interface{}{citationID, "0"})
+	// 即使文末列表未变，重复引用也必须进入后续簇的上下文。
+	e.pre = append(e.pre, []interface{}{citationID, e.nextID})
+	return mark, nil
 }
 
 // Bibliography 返回文末参考文献条目（已去除 HTML 包装）。

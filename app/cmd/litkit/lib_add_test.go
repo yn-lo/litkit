@@ -90,7 +90,7 @@ func TestAbstractGate(t *testing.T) {
 	}{
 		{"有摘要", true, false, absGateOK},
 		{"有摘要且 hard", true, true, absGateOK},
-		{"缺摘要默认 soft 告警", false, false, absGateWarn},
+		{"缺摘要显式允许时告警", false, false, absGateWarn},
 		{"缺摘要 hard 拒绝", false, true, absGateReject},
 	}
 	for _, c := range cases {
@@ -163,5 +163,29 @@ func TestIdentifierFromFlags_mutuallyExclusive(t *testing.T) {
 	}
 	if code := exitCodeOf(err); code != 2 {
 		t.Errorf("应为参数错误（退出码 2），got %d", code)
+	}
+}
+
+func TestReviewAtomicAdd(t *testing.T) {
+	s := newTestStoreCmd(t)
+	path := filepath.Join(t.TempDir(), "papers.json")
+	if err := os.WriteFile(path, []byte(`[{"title":"One","abstract":"Evidence"},{"title":"Two"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newLibAddCmd(&deps{store: s})
+	cmd.SetArgs([]string{path})
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("accepted invalid batch")
+	}
+	if stats, err := s.Stats(); err != nil || stats.Total != 0 {
+		t.Fatalf("partial import %+v %v", stats, err)
+	}
+	cmd = newLibAddCmd(&deps{store: s})
+	cmd.SetArgs([]string{"--allow-no-abstract", path})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if stats, err := s.Stats(); err != nil || stats.Total != 2 {
+		t.Fatalf("explicit opt-in %+v %v", stats, err)
 	}
 }

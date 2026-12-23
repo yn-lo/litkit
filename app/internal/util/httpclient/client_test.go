@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -191,11 +192,18 @@ func TestSSRFProtection_RejectsDNSRebindingAtDial(t *testing.T) {
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
 	u.Host = "localhost:" + u.Port()
-	// 首次校验假装得到公网地址；实际拨号仍由系统把 localhost 解析为回环地址。
-	c := New(Options{TimeoutMS: 1000}).withSSRFProtection(nil, staticResolver{netip.MustParseAddr("8.8.8.8")})
+	// 仅允许拨到已校验的公网 IP。若传入原域名，系统会再次解析它并访问本地服务器。
+	c := New(Options{TimeoutMS: 1000})
+	c.http.Transport = &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == "8.8.8.8:"+u.Port() {
+			return nil, errors.New("pinned")
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}}
+	c = c.withSSRFProtection(nil, staticResolver{netip.MustParseAddr("8.8.8.8")})
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, u.String(), nil)
-	if _, err := c.Do(t.Context(), req); err == nil {
-		t.Fatal("实际拨号到私网地址时必须拒绝")
+	if _, err := c.Do(t.Context(), req); err == nil || !strings.Contains(err.Error(), "pinned") {
+		t.Fatalf("未固定已校验地址: %v", err)
 	}
 	if hit.Load() {
 		t.Fatal("DNS rebinding 请求不应到达目标服务器")
@@ -271,5 +279,22 @@ func TestParseProxyURL(t *testing.T) {
 		if u == nil || u.String() != tc.want {
 			t.Errorf("ParseProxyURL(%q) = %v, want %s", tc.raw, u, tc.want)
 		}
+	}
+}
+
+func TestSSRFProtectionPublicHostname(t *testing.T) {
+	addresses := make(chan string, 2)
+	c := New(Options{TimeoutMS: 1000})
+	c.http.Transport = &http.Transport{DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+		addresses <- addr
+		return nil, errors.New("test dial")
+	}}
+	c = c.withSSRFProtection(nil, staticResolver{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("1.1.1.1")})
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://public.example/paper.pdf", nil)
+	if _, err := c.Do(t.Context(), req); err == nil || !strings.Contains(err.Error(), "test dial") {
+		t.Fatalf("expected public dial, got %v", err)
+	}
+	if len(addresses) != 2 || <-addresses != "8.8.8.8:443" || <-addresses != "1.1.1.1:443" {
+		t.Fatal("expected validated IPs only")
 	}
 }

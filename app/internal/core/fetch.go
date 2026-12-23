@@ -3,7 +3,7 @@
 // 流程（FR-FETCH-01/04）：
 //  1. 按 cite_key / DOI 定位库内论文；库中已有全文缓存直接返回（Via=cache，零网络）。
 //  2. Unpaywall 按 DOI 解析最佳 OA PDF URL（需 LITKIT_UNPAYWALL_EMAIL，FR-FETCH-02）。
-//  3. Unpaywall 未命中则 Sci-Hub 兜底（默认开启，URL 可配；失败静默降级，FR-FETCH-03）。
+//  3. Unpaywall 未命中则 Sci-Hub 兜底（仅在显式配置 URL 后启用，FR-FETCH-03）。
 //  4. 下载 PDF → 落盘 <downloadDir>/<citeKey>.pdf。
 //  5. 纯 Go 抽取全文（ledongthuc/pdf，FR-FETCH-05）；扫描版 PDF 返回空文本，
 //     以已落盘 PDF 作为缓存凭证，避免重复下载。
@@ -49,13 +49,12 @@ type FulltextFetcher struct {
 	pdfClient      *httpclient.Client // 第三方 PDF 直链专用：默认启用 SSRF 防护
 	unpaywallBase  string             // 测试可覆盖，默认 https://api.unpaywall.org/v2
 	unpaywallEmail string             // 无 email 时跳过 Unpaywall（FR-FETCH-02）
-	sciHubBase     string             // 兜底镜像，默认来自 config（https://sci-hub.se）
+	sciHubBase     string             // 可选兜底镜像，未配置时禁用
 	downloadDir    string             // PDF 落盘目录，默认 <WorkDir>/downloads
 }
 
 const (
 	defaultUnpaywallBase = "https://api.unpaywall.org/v2"
-	defaultSciHubBase    = "https://sci-hub.se"
 
 	// 目录与文件权限（仅所有者读写/执行）。
 	dirPerm  = 0o700
@@ -70,16 +69,13 @@ const browserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 
 
 // NewFulltextFetcher 创建全文获取器。
 func NewFulltextFetcher(store *storage.Store, client *httpclient.Client, unpaywallEmail, sciHubURL, downloadDir string) *FulltextFetcher {
-	if sciHubURL == "" {
-		sciHubURL = defaultSciHubBase
-	}
 	return &FulltextFetcher{
 		store:          store,
 		client:         client,
 		pdfClient:      client.WithSSRFProtection(),
 		unpaywallBase:  defaultUnpaywallBase,
 		unpaywallEmail: strings.TrimSpace(unpaywallEmail),
-		sciHubBase:     strings.TrimRight(sciHubURL, "/"),
+		sciHubBase:     strings.TrimRight(strings.TrimSpace(sciHubURL), "/"),
 		downloadDir:    downloadDir,
 	}
 }
@@ -98,23 +94,21 @@ func (f *FulltextFetcher) Fetch(ctx context.Context, ref string) (*FetchResult, 
 		return nil, err
 	}
 	if p == nil {
-		return nil, fmt.Errorf("fetch: 库中未找到论文 %q（请先 search/metadata 入库）", ref)
+		return nil, fmt.Errorf("fetch: 库中未找到论文 %q（请先 search 或 lib add 入库）", ref)
 	}
 
 	// 全文缓存命中：直接返回，零网络（FR-FETCH-04）
-	if ft, err := f.store.GetFulltext(p.CiteKey); err == nil {
-		if strings.TrimSpace(ft) != "" {
-			return &FetchResult{CiteKey: p.CiteKey, Fulltext: ft, Via: "cache"}, nil
-		}
-		// 扫描版 PDF 抽取成功但无文本层：以已记录的 PDF 直链 + 落盘文件作为缓存凭证，
-		// 避免每次 fetch 重复下载（PdfURL 仅在抽取成功后写入，抽取失败仍会重试）。
-		if p.PdfURL != "" {
-			if path := PDFPath(f.downloadDir, p.CiteKey); path != "" {
-				if st, statErr := os.Stat(path); statErr == nil && st.Size() > 0 {
-					return &FetchResult{CiteKey: p.CiteKey, PdfPath: path, Fulltext: ft, Via: "cache"}, nil
-				}
-			}
-		}
+	ft, err := f.store.GetFulltext(p.CiteKey)
+	if err != nil {
+		return nil, fmt.Errorf("fetch: 读取全文缓存失败: %w", err)
+	}
+	path := PDFPath(f.downloadDir, p.CiteKey)
+	if st, statErr := os.Stat(path); statErr != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		path = ""
+	}
+	// 扫描件可能没有文本层，需同时有成功抽取后记录的直链与落盘文件。
+	if strings.TrimSpace(ft) != "" || (p.PdfURL != "" && path != "") {
+		return &FetchResult{CiteKey: p.CiteKey, PdfPath: path, Fulltext: ft, Via: "cache"}, nil
 	}
 
 	if p.DOI == "" {

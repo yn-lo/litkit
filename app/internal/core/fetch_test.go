@@ -241,6 +241,10 @@ func TestFetch_UnpaywallDownloadsAndCaches(t *testing.T) {
 	if env.pdfCount != 1 || env.sciCount != 0 {
 		t.Fatalf("OA 命中不应触达 Sci-Hub，pdf=%d sci=%d", env.pdfCount, env.sciCount)
 	}
+	again, err := env.fetcher.Fetch(t.Context(), "10.1/oa")
+	if err != nil || again.Via != "cache" || again.PdfPath != res.PdfPath || again.Fulltext != res.Fulltext || env.pdfCount != 1 {
+		t.Fatalf("缓存命中应返回同一份 PDF 及全文: %+v err=%v", again, err)
+	}
 	// 全文已缓存，二次 Fetch 直接命中
 	cached, err := s.GetFulltext(citeKey)
 	if err != nil || cached == "" {
@@ -475,5 +479,12 @@ func TestSciHubHTMLParseModes(t *testing.T) {
 				t.Fatalf("want %q, got %q", c.want, got)
 			}
 		})
+	}
+}
+
+func TestReviewFetchOptIn(t *testing.T) {
+	f := NewFulltextFetcher(nil, httpclient.New(httpclient.Options{}), "", "", "")
+	if f.sciHubBase != "" {
+		t.Fatal("mirror enabled by default")
 	}
 }

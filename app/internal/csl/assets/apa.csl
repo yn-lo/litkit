@@ -3,7 +3,7 @@
   APA 7th edition（litkit 紧凑实现）
   为 goja 运行时优化：官方 apa.csl 结构过大，初始化约 12s；本文件约 100ms。
   覆盖期刊论文/图书/会议/学位论文/网页/报告/预印本/数据集的常用著录。
-  需要官方完整实现时，可用 `--style /path/to/apa.csl` 加载。
+  需要官方完整实现时，可用 `-s /path/to/apa.csl` 加载。
 -->
 <style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"
        demote-non-dropping-particle="never" default-locale="en-US">

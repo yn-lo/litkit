@@ -56,7 +56,7 @@ func TestInitCmd_defaultsToCwd(t *testing.T) {
 
 func TestInitWorkdir_createsFiles(t *testing.T) {
 	dir := t.TempDir()
-	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	// .env / .litkit/AGENTS.md / .litkit/litkit.db
@@ -149,7 +149,7 @@ func TestInitRootAGENTS_preservesUserContentAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+		if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 			t.Fatalf("initWorkdir: %v", err)
 		}
 	}
@@ -173,7 +173,7 @@ func TestInitRootAGENTS_forceRefreshesBlock(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(stale), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := initWorkdir(dir, true, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, true, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
@@ -191,7 +191,7 @@ func TestInitRootAGENTS_forceRefreshesBlock(t *testing.T) {
 
 func TestInitWorkdir_createsMissingDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "papers", "new-project")
-	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".env")); err != nil {
@@ -207,7 +207,7 @@ func TestInitWorkdir_appendsWorkDirToExistingEnv(t *testing.T) {
 	if err := os.WriteFile(envPath, []byte("DATABASE_URL=sqlite://local"), 0o600); err != nil {
 		t.Fatalf("write .env: %v", err)
 	}
-	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	data, err := os.ReadFile(envPath)
@@ -222,7 +222,7 @@ func TestInitWorkdir_appendsWorkDirToExistingEnv(t *testing.T) {
 		t.Errorf("应追加 LITKIT_WORK_DIR：%q", got)
 	}
 	// 幂等：再次 init 不应重复追加
-	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir again: %v", err)
 	}
 	data, _ = os.ReadFile(envPath)
@@ -239,7 +239,7 @@ func TestInitWorkdir_forceKeepsEnv(t *testing.T) {
 	if err := os.WriteFile(envPath, []byte(original), 0o600); err != nil {
 		t.Fatalf("write .env: %v", err)
 	}
-	if err := initWorkdir(dir, true, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, true, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	data, _ := os.ReadFile(envPath)
@@ -251,7 +251,7 @@ func TestInitWorkdir_forceKeepsEnv(t *testing.T) {
 // TestInitWorkdir_forceKeepsVerifierModels --force 不得清空用户已改写的 verifier_models.json。
 func TestInitWorkdir_forceKeepsVerifierModels(t *testing.T) {
 	dir := t.TempDir()
-	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	vmPath := filepath.Join(dir, ".litkit", "verifier_models.json")
@@ -259,7 +259,7 @@ func TestInitWorkdir_forceKeepsVerifierModels(t *testing.T) {
 	if err := os.WriteFile(vmPath, []byte(custom), 0o600); err != nil {
 		t.Fatalf("write verifier_models: %v", err)
 	}
-	if err := initWorkdir(dir, true, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, true, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir force: %v", err)
 	}
 	data, _ := os.ReadFile(vmPath)
@@ -306,7 +306,7 @@ func TestEnsureEnvWorkDir_emptyValueTreatedAsMissing(t *testing.T) {
 
 func TestInitWorkdir_typeReview(t *testing.T) {
 	dir := t.TempDir()
-	if err := initWorkdir(dir, false, lint.PaperTypeReview, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeReview, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	spec, err := lint.LoadSpec(lint.SpecPath(dir, lint.PaperTypeReview, lint.LangZH))
@@ -320,7 +320,7 @@ func TestInitWorkdir_typeReview(t *testing.T) {
 
 func TestInitWorkdir_typeQualitative(t *testing.T) {
 	dir := t.TempDir()
-	if err := initWorkdir(dir, false, lint.PaperTypeQualitative, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeQualitative, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	spec, err := lint.LoadSpec(lint.SpecPath(dir, lint.PaperTypeQualitative, lint.LangZH))
@@ -335,7 +335,7 @@ func TestInitWorkdir_typeQualitative(t *testing.T) {
 // TestInitWorkdir_journalKeepsSpecComments --journal 不得抹掉模板顶部的撰写规定注释。
 func TestInitWorkdir_journalKeepsSpecComments(t *testing.T) {
 	dir := t.TempDir()
-	if err := initWorkdir(dir, false, lint.PaperTypeReview, lint.LangZH, "测试期刊"); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeReview, lint.LangZH, "测试期刊", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	path := lint.SpecPath(dir, lint.PaperTypeReview, lint.LangZH)
@@ -357,7 +357,7 @@ func TestInitWorkdir_journalKeepsSpecComments(t *testing.T) {
 
 func TestInitWorkdir_typeProposal(t *testing.T) {
 	dir := t.TempDir()
-	if err := initWorkdir(dir, false, lint.PaperTypeProposal, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeProposal, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	spec, err := lint.LoadSpec(lint.SpecPath(dir, lint.PaperTypeProposal, lint.LangZH))
@@ -378,7 +378,7 @@ func TestInitWorkdir_typeProposal(t *testing.T) {
 // TestInitWorkdir_createsGitignore 初始化应写入受管 .gitignore 区块，防止密钥/库/产物被提交。
 func TestInitWorkdir_createsGitignore(t *testing.T) {
 	dir := t.TempDir()
-	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
@@ -400,14 +400,14 @@ func TestEnsureGitignore_preservesExistingAndIsIdempotent(t *testing.T) {
 	if err := os.WriteFile(path, []byte("node_modules/"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	created, err := ensureGitignore(dir, false)
+	created, err := ensureGitignore(dir, false, false)
 	if err != nil {
 		t.Fatalf("ensureGitignore: %v", err)
 	}
 	if !created {
 		t.Error("首次应写入受管区块")
 	}
-	created, err = ensureGitignore(dir, false)
+	created, err = ensureGitignore(dir, false, false)
 	if err != nil {
 		t.Fatalf("ensureGitignore again: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestEnsureProjectInfra_reportsDBOnlyWhenCreated(t *testing.T) {
 // 恢复缺失模板，并保留用户改过的技能文件。
 func TestRefreshProject_updatesManagedAndPreservesCustom(t *testing.T) {
 	dir := t.TempDir()
-	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 
@@ -465,7 +465,7 @@ func TestRefreshProject_updatesManagedAndPreservesCustom(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := refreshProject(dir, false); err != nil {
+	if err := refreshProject(dir, false, false); err != nil {
 		t.Fatalf("refreshProject: %v", err)
 	}
 
@@ -489,7 +489,7 @@ func TestRefreshProject_updatesManagedAndPreservesCustom(t *testing.T) {
 // TestManagedBlocksStale_detectsMissingBlock 缺少受管区块时应判定为过期。
 func TestManagedBlocksStale_detectsMissingBlock(t *testing.T) {
 	dir := t.TempDir()
-	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	if managedBlocksStale(dir) {
@@ -591,14 +591,14 @@ func TestReadFileTrimBOM(t *testing.T) {
 
 func TestInitWorkdir_noOverwriteWithoutForce(t *testing.T) {
 	dir := t.TempDir()
-	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("initWorkdir: %v", err)
 	}
 	envPath := filepath.Join(dir, ".env")
 	if err := os.WriteFile(envPath, []byte("# 用户自定义\n"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, ""); err != nil {
+	if err := initWorkdir(dir, false, lint.PaperTypeEmpirical, lint.LangZH, "", initOptions{}); err != nil {
 		t.Fatalf("再次 init: %v", err)
 	}
 	after, _ := os.ReadFile(envPath)

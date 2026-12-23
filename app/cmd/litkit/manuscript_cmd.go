@@ -51,24 +51,31 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 				return err
 			}
 			f := d.fetcher
-			lang, _ := cmd.Flags().GetString("lang")
 			styleFlag, _ := cmd.Flags().GetString("style")
 			preview, _ := cmd.Flags().GetBool("preview")
 			docx, _ := cmd.Flags().GetBool("docx")
 			outDir, _ := cmd.Flags().GetString("output-dir")
 
-			style, err := resolveStyle(cfg, lang, styleFlag)
+			lang, style, err := projectStyle(cmd, cfg, styleFlag)
 			if err != nil {
 				return err
 			}
-			src, err := readFileTrimBOM(args[0])
+			src, err := os.ReadFile(args[0]) // 保留 BOM 信息供逐字节还原
 			if err != nil {
 				return fmt.Errorf("manuscript: 读取手稿失败: %w", err)
 			}
 
-			resolved, err := core.ResolveManuscript(cmd.Context(), st, f, string(src))
+			allow, _ := cmd.Flags().GetBool("allow-no-abstract")
+			strict, _ := cmd.Flags().GetBool("strict")
+			resolved, err := core.ResolveWithOptions(cmd.Context(), st, f, string(src), allow)
 			if err != nil {
 				return err
+			}
+			if strict && len(resolved.Unresolved) > 0 {
+				if err := printJSON(manuscriptOutput{CitationMap: map[string]string{}, Papers: model.SummarizePapers(resolved.Papers), Unresolved: resolved.Unresolved, Files: map[string]string{}}); err != nil {
+					return err
+				}
+				return &exitError{code: 1}
 			}
 			res, err := core.FormatManuscript(resolved, style)
 			if err != nil {
@@ -82,7 +89,11 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 				return fmt.Errorf("manuscript: 创建输出目录失败: %w", err)
 			}
 			base := strings.TrimSuffix(filepath.Base(args[0]), filepath.Ext(args[0]))
-			ts := core.ManuscriptStamp(time.Now())
+			ts, release, err := reserveStamp(outDir, base, time.Now())
+			if err != nil {
+				return err
+			}
+			defer release()
 			files, err := writeManuscriptArtifacts(outDir, base, ts, res, core.RefListHeading(lang), docx)
 			if err != nil {
 				return err
@@ -107,12 +118,45 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 			})
 		},
 	}
-	cmd.Flags().String("lang", defaultLang(cfg), "写作语言模式 zh|en（默认 LITKIT_LANG）")
-	cmd.Flags().StringP("style", "s", "", "引用样式：gb7714-2025|apa|ieee 或 .csl 路径（默认按 --lang）")
+	cmd.Flags().String("type", "", "选择项目论文类型")
+	cmd.Flags().String("lang", configuredLang(cfg), "写作语言模式 zh|en（默认 LITKIT_LANG）")
+	cmd.Flags().StringP("style", "s", "", "引用样式：gb7714-2025|apa|ieee 或 .csl 路径（默认取项目 citation.style，再按语言）")
+	cmd.Flags().Bool("allow-no-abstract", false, "允许反查无摘要的占位符入库并引用（默认列入 unresolved）")
+	cmd.Flags().Bool("strict", false, "有未解析引用时退出 1，不写排版产物")
 	cmd.Flags().Bool("preview", false, "生成校对版 md：内联自描述标记 [@doi:{DOI} — 标题]/[@标题]，用于核对引用指向，不经过 CSL")
 	cmd.Flags().Bool("docx", false, "生成 Word（需 Pandoc）")
 	cmd.Flags().StringP("output-dir", "o", "", "输出目录（默认 WORK_DIR/outputs）")
 	return cmd
+}
+
+// reserveStamp 用同目录独占标记协调并发进程；重试时也避开已完成或残缺的整套产物。
+func reserveStamp(dir, base string, now time.Time) (string, func(), error) {
+	for ; ; now = now.Add(time.Millisecond) {
+		stamp := core.ManuscriptStamp(now)
+		prefix := filepath.Join(dir, base+"_"+stamp)
+		lock := prefix + ".lock"
+		if err := os.Mkdir(lock, outDirPerm); err != nil {
+			if os.IsExist(err) {
+				continue
+			}
+			return "", nil, err
+		}
+		release := func() { _ = os.Remove(lock) }
+		used := false
+		for _, ext := range []string{".md", ".bib", ".ris", ".restore.json", ".preview.md", ".docx"} {
+			if _, err := os.Lstat(prefix + ext); err == nil {
+				used = true
+				break
+			} else if !os.IsNotExist(err) {
+				release()
+				return "", nil, err
+			}
+		}
+		if !used {
+			return stamp, release, nil
+		}
+		release()
+	}
 }
 
 // resolveStyle 由 --style / --lang 解析引用样式；无效值返回参数错误（退出码 2）。

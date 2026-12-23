@@ -8,9 +8,9 @@
 
 litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**面向护理与临床医学科研工作**——覆盖论文从选题检索、文献管理到数据统计与撰写的全流程，医学生同样适用；聚焦临床/人群研究写作，不面向生化等基础实验学科。CLI 为唯一接口，面向 AI agent 与命令行用户：
 
-- **跨源检索**：arxiv / PubMed / bioRxiv / medRxiv / Semantic Scholar / OpenAlex / Crossref / DOAJ 并发检索 + 去重；摘要工作流（不下载 PDF、不抽取全文）；`crossref`/`doaj` 支持中文语料检索。
+- **跨源检索**：arxiv / PubMed / bioRxiv / medRxiv / Semantic Scholar / OpenAlex / Crossref / DOAJ 并发检索 + 去重；摘要工作流（默认不下载 PDF、不抽取全文）；`crossref`/`doaj` 支持中文语料检索。
 - **文献入库**：按 DOI / PMID / arXiv / 标题反查元数据；`lib add --doi` 反查即入库；本地 SQLite 文献库管理。
-- **全文获取**：按 citeKey / DOI 取回——Unpaywall OA 优先 → Sci-Hub 兜底；PDF 落盘 + 全文缓存（再次取回零网络）。
+- **全文获取**：按 citeKey / DOI 取回——Unpaywall OA 优先 → 可选 Sci-Hub 兜底；PDF 落盘 + 全文缓存（再次取回零网络）。
 - **规范引用**：CSL 渲染（citeproc-js 内嵌），内置 GB/T 7714—2025 / APA / IEEE，支持自定义 `.csl`；导出 BibTeX / RIS / 文本。
 - **手稿排版**：解析 `[@citeKey]` 占位符并按 CSL 样式生成引用；`--preview` 输出独立调试/草稿视图，`--docx` 转 Word。
 - **撰写合规门禁**：机械化规则验证（语言 / 结构 / 统计 / 标点 / 引用 / 行文 / 字数），`verify` 三档模式；`fix` 自动修正可修项。
@@ -24,13 +24,20 @@ litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**�
 | 跨源检索     | 8 源并发 + 去重；`-s` 源过滤 / `-n` 每源条数 / `--mode tiab\|full` / `--years N` / `--since YEAR` / `-y YEAR` / `--exclude` |
 | 源清单       | `sources` 列出已注册检索源及其限速配置                                                                             |
 | 元数据反查   | `metadata doi\|pmid\|arxiv\|title <id>` 反查元数据（查询）；`lib add --doi <DOI>` 反查并入库                       |
-| 全文获取     | `fetch <citeKey\|doi>`：Unpaywall OA → Sci-Hub 兜底；PDF 落盘 + 全文缓存（再次取回零网络）                          |
+| 全文获取     | `fetch <citeKey\|doi>`：Unpaywall OA → 可选 Sci-Hub 兜底；PDF 落盘 + 全文缓存（再次取回零网络）                          |
 | 规范引用     | `export <papers.json> -f bibtex\|ris\|text`；CSL 样式 GB/T 7714—2025 / APA / IEEE / 自定义 `.csl` |
 | 手稿排版     | `manuscript <draft.md> [-s 样式]`：`[@citeKey]` → `[1]`/`(Author, Year)`；`--preview` / `--docx` / `-o` |
 | 样式管理     | `styles list\|show\|export`；用户样式放 `WORK_DIR/styles/*.csl`                                             |
 | 撰写合规门禁 | `lint init` 生成约束设施；`verify --mode chapter\|draft\|final`（lang × type × mode 三维过滤）；`--report citation-refs` 引用相关性 LLM 评分；`fix` 自动修正可修项 |
 | 规则查询     | `rules` 列出全部规则（ID / 类别 / 适用语言与论文类型 / 验证方法 A·S·M）                                            |
 | 文献库管理   | `lib add\|get\|list\|search\|rm\|stats\|path`                                                                      |
+
+## 默认行为和可选项
+
+- 默认检索和入库要求摘要。`search --keep-no-abstract` 可查看缺摘要结果，缺摘要条目不入库。`search`、`lib add`、`manuscript` 均可用 `--allow-no-abstract` 显式允许缺摘要入库。只在 `fetch` 时取全文。
+- 手动录入的 `abstractSource` 可为 `original`（原摘要）、`manual`（人工整理，默认）或 `ai`（AI 生成）。无摘要或标为 `ai` 的文献跳过引用评分。`lib get` 可核对来源和上游提供的正式版 DOI。
+- `search --record query.json` 另存检索条件和结果，文件须不存在。`--no-store` 仍可单独使用。
+- `verify --strict` 将人工复核也视为未通过。`manuscript --strict` 遇到未解析引用时不写排版产物。两种情况均返回退出码 1。可用全局 `--json-errors` 获取结构化命令错误。
 
 ## 检索源
 
@@ -51,14 +58,14 @@ litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**�
 | ---------------------------------------------------- | ------------------------------------------------------- |
 | `LITKIT_WORK_DIR`                                  | 工作目录（默认当前目录；不向父级继承）                  |
 | `LITKIT_ENV_FILE`                                  | 可选，显式指定 `.env` 路径                              |
-| `LITKIT_LANG`                                      | 默认写作语言（zh / en，默认 zh）                        |
+| `LITKIT_LANG`                                      | 默认写作语言（zh / en，未设置时优先推断项目规范）                        |
 | `LITKIT_HTTP_TIMEOUT_MS` / `LITKIT_HTTP_RETRIES` | 可选，单请求超时（默认 15000ms）/ 429、5xx 重试次数（默认 2） |
 | `LITKIT_PROXY_URL`                                 | 可选，显式代理（http/https/socks5）；设置后全部外呼（检索/元数据/全文/LLM 评分）走代理 |
 | `LITKIT_SEMANTIC_SCHOLAR_API_KEY`                  | 可选，提升 Semantic Scholar 限速                        |
 | `LITKIT_DEFAULT_MAX_RESULTS` / `LITKIT_DEFAULT_RECENT_YEARS` / `LITKIT_DEFAULT_SEARCH_MODE` / `LITKIT_SEARCH_TIMEOUT_MS` | 可选，检索默认值：每源条数（5）/ 最近年数（3）/ 检索等级（tiab）/ 检索超时 |
 | `LITKIT_SEARCH_SOURCES` / `LITKIT_SEARCH_EXCLUDE_SOURCES` | 可选，默认检索源白名单 / 排除源（逗号分隔；显式 `-s` 时覆盖，未知源告警后忽略） |
 | `LITKIT_UNPAYWALL_EMAIL`                           | 可选，Unpaywall 合规邮箱（不设则跳过 OA 通道）          |
-| `LITKIT_SCI_HUB_URL` / `LITKIT_FETCH_DOWNLOAD_DIR` | 可选，Sci-Hub 镜像（默认 sci-hub.se）/ PDF 落盘目录（默认 `WORK_DIR/downloads`；`.env` 中的相对路径锚定该 `.env` 目录） |
+| `LITKIT_SCI_HUB_URL` / `LITKIT_FETCH_DOWNLOAD_DIR` | 可选，Sci-Hub 镜像（默认关闭，显式配置后启用）/ PDF 落盘目录（默认 `WORK_DIR/downloads`；`.env` 中的相对路径锚定该 `.env` 目录） |
 | `LITKIT_LLM_API_KEY` / `LITKIT_LLM_BASE_URL` / `LITKIT_LLM_TIMEOUT_MS` | 可选，LLM 引用评分凭据、endpoint 与单次超时（默认 30000ms）。API key 仅通过环境变量注入，禁止在 `.litkit/verifier_models.json` 配置明文 `api_key`；支持 `LITKIT_LLM_API_KEY_<模型ID大写>` 按模型命名约定覆盖全局值 |
 
 完整清单与逐项注释见 [`app/.env.example`](app/.env.example)。
@@ -91,12 +98,16 @@ cd app && go build -o litkit ./cmd/litkit
 
 ## 快速开始
 
+项目规范可用 `litkit spec show` 查看，编辑后用 `litkit spec validate` 校验、`litkit spec diff` 比较。升级前运行 `litkit init --refresh --dry-run`。已有改动默认保留。
+
+例如 `litkit init --type empirical --lang zh --subtype cohort --study-facts` 会按需生成研究事实表。期刊名仅留档，手稿与文本导出的样式优先使用 `-s`，其次取 `citation.style`。书稿和标书目前只提供中文模板。
+
 ```powershell
 # 在项目根目录执行
 litkit init                                            # 1. 交互向导：工作目录/类型/语言/期刊；生成项目 .env + .litkit/（也可用 --type empirical --lang zh）
 litkit search "retrieval augmented generation" -n 3    # 2. 跨源检索（输出 JSON）
 litkit lib add --doi 10.5555/3295222.3295349           # 3. DOI 反查并入库
-litkit fetch <citeKey>                                 # 4. 取回全文（Unpaywall OA → Sci-Hub）
+litkit fetch <citeKey>                                 # 4. 取回全文（Unpaywall OA → 可选 Sci-Hub）
 litkit manuscript draft.md --lang zh                   # 5. 手稿排版（[@citeKey] → [1][2]）
 litkit manuscript draft.md --preview                   # 5b. 预览版，便于人工核查
 litkit lint init --type empirical --lang zh            # 6. 生成撰写约束（已有工作目录时补齐）

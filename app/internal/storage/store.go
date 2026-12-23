@@ -17,7 +17,8 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // 纯 Go SQLite 驱动
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"litkit/internal/model"
 	"litkit/internal/util/textutil"
@@ -68,38 +69,31 @@ func Open(dbPath string) (*Store, error) {
 	if err := os.MkdirAll(dir, dbDirPerm); err != nil {
 		return nil, fmt.Errorf("storage open: mkdir %s: %w", dir, err)
 	}
-	db, err := sql.Open("sqlite", filepath.ToSlash(dbPath)+"?_txlock=immediate")
+	// 每个新连接在首次读取 schema 或切换 WAL 前启用锁等待，避免并发启动时抢锁。
+	dsn := fmt.Sprintf("%s?_txlock=immediate&_busy_timeout=%d&_foreign_keys=on&_journal_mode=wal", filepath.ToSlash(dbPath), busyTimeoutMS)
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("storage open: %w", err)
 	}
-	// PRAGMA 是 per-connection 的，连接池新连接不继承；限制单连接保证
-	// PRAGMA 始终生效；查后写的原子性另由 IMMEDIATE 事务保证。
-	// SQLite 写入本就要串行，读并发由 WAL 保证。
 	db.SetMaxOpenConns(1)
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("storage open ping: %w", err)
-	}
-	// WAL：读写并发；busy_timeout：缓解多进程 CLI 争锁
-	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("storage pragma wal: %w", err)
-	}
-	if _, err := db.Exec(fmt.Sprintf("PRAGMA busy_timeout=%d", busyTimeoutMS)); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("storage pragma busy_timeout: %w", err)
-	}
-	if _, err := db.Exec("PRAGMA foreign_keys=ON"); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("storage pragma foreign_keys: %w", err)
+	s := &Store{db: db, path: dbPath}
+	// 并发建库的 WAL 切换和日志恢复可能立即返回 BUSY，绕过 busy_timeout。
+	// 仅在迁移已回滚后重试这两类锁冲突，不吞掉 schema 或磁盘错误。
+	deadline := time.Now().Add(busyTimeoutMS * time.Millisecond)
+	const retryDelay = 20 * time.Millisecond
+	for {
+		err = s.migrate()
+		if err == nil {
+			return s, nil
+		}
+		var dbErr *sqlite.Error
+		if !errors.As(err, &dbErr) || (dbErr.Code() != sqlite3.SQLITE_BUSY && dbErr.Code() != sqlite3.SQLITE_BUSY_RECOVERY) || time.Until(deadline) < retryDelay {
+			_ = db.Close()
+			return nil, err
+		}
+		time.Sleep(retryDelay)
 	}
 
-	s := &Store{db: db, path: dbPath}
-	if err := s.migrate(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return s, nil
 }
 
 // Close 关闭底层数据库连接。
@@ -174,6 +168,10 @@ func ensureColumns(tx *sql.Tx) error {
 		return err
 	}
 	adds := []struct{ name, ddl string }{
+		{"abstract_source", "ALTER TABLE papers ADD COLUMN abstract_source TEXT NOT NULL DEFAULT ''"},
+		{"authors_source", "ALTER TABLE papers ADD COLUMN authors_source TEXT NOT NULL DEFAULT ''"},
+		{"year_source", "ALTER TABLE papers ADD COLUMN year_source TEXT NOT NULL DEFAULT ''"},
+		{"published_doi", "ALTER TABLE papers ADD COLUMN published_doi TEXT NOT NULL DEFAULT ''"},
 		{"volume", "ALTER TABLE papers ADD COLUMN volume TEXT NOT NULL DEFAULT ''"},
 		{"number", "ALTER TABLE papers ADD COLUMN number TEXT NOT NULL DEFAULT ''"},
 		{"pages", "ALTER TABLE papers ADD COLUMN pages TEXT NOT NULL DEFAULT ''"},
@@ -317,6 +315,10 @@ func (s *Store) UpsertPaper(p model.Paper) (string, bool, error) {
 func upsertPaper(tx *sql.Tx, p model.Paper) (string, bool, error) {
 	// DOI 统一小写入库，保证 GetByDOI 大小写不敏感命中（与 dedupKey 归一化一致）。
 	p.DOI = strings.ToLower(strings.TrimSpace(p.DOI))
+	if !p.HasAbstract() {
+		p.Abstract = ""
+	}
+	p.SetFieldSources()
 	key := dedupKey(p)
 	now := time.Now().Format(time.RFC3339)
 	id, citeKey, err := findPaper(tx, p)
@@ -335,11 +337,11 @@ func upsertPaper(tx *sql.Tx, p model.Paper) (string, bool, error) {
 		_, err = tx.Exec(`INSERT INTO papers
 			(dedup_key, cite_key, doi, paper_id, title, authors, abstract, year, venue,
 			 source, doc_type, url, pdf_url, pmid, arxiv_id, volume, number, pages, citations, fetched_at,
-			 publisher, city, institution, access_date, language)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			 publisher, city, institution, access_date, language, abstract_source, authors_source, year_source, published_doi)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			key, citeKey, p.DOI, p.ID, p.Title, string(authorsJSON), p.Abstract, p.Year,
 			p.Venue, p.Source, p.DocType, p.URL, p.PdfURL, p.PMID, p.ArXivID, p.Volume, p.Number, p.Pages,
-			p.Citations, now, p.Publisher, p.City, p.Institution, p.AccessDate, p.Language)
+			p.Citations, now, p.Publisher, p.City, p.Institution, p.AccessDate, p.Language, p.AbstractSource, p.AuthorsSource, p.YearSource, p.PublishedDOI)
 		if err != nil {
 			return "", false, fmt.Errorf("storage upsert insert: %w", err)
 		}
@@ -380,13 +382,18 @@ func upsertPaper(tx *sql.Tx, p model.Paper) (string, bool, error) {
 		institution=COALESCE(NULLIF(?, ''), institution),
 		access_date=COALESCE(NULLIF(?, ''), access_date),
 		language=COALESCE(NULLIF(?, ''), language),
-		citations=COALESCE(NULLIF(?, 0), citations), fetched_at=?
+ abstract_source=CASE WHEN ?<>'' THEN ? ELSE abstract_source END,
+ authors_source=CASE WHEN ?>0 THEN ? ELSE authors_source END,
+ year_source=CASE WHEN ?>0 THEN ? ELSE year_source END,
+ published_doi=COALESCE(NULLIF(?,''),published_doi),
+ citations=COALESCE(NULLIF(?, 0), citations), fetched_at=?
 		WHERE id=?`,
 		key, p.DOI, p.ID, p.Title, len(p.Authors), string(authorsJSON),
 		p.Abstract, p.Year, p.Venue, p.Source,
 		p.DocType, p.URL, p.PdfURL, p.PMID, p.ArXivID,
 		p.Volume, p.Number, p.Pages,
 		p.Publisher, p.City, p.Institution, p.AccessDate, p.Language,
+		p.Abstract, p.AbstractSource, len(p.Authors), p.AuthorsSource, p.Year, p.YearSource, p.PublishedDOI,
 		p.Citations, now, id)
 	if err != nil {
 		return "", false, fmt.Errorf("storage upsert update: %w", err)
@@ -394,33 +401,36 @@ func upsertPaper(tx *sql.Tx, p model.Paper) (string, bool, error) {
 	return citeKey, false, nil
 }
 
-// UpsertPapers 在一个事务内批量入库；返回首次新增的论文数，任一篇失败则整批回滚。
-func (s *Store) UpsertPapers(papers []model.Paper) (int, error) {
+// UpsertResult 返回每一行实际分配的引用键和新增状态。
+type UpsertResult struct {
+	CiteKey  string
+	Inserted bool
+}
+
+// UpsertPapers 在一个事务内批量入库；任一篇失败则整批回滚。
+func (s *Store) UpsertPapers(papers []model.Paper) ([]UpsertResult, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("storage upsert batch begin: %w", err)
+		return nil, fmt.Errorf("storage upsert batch begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	newCount := 0
-	for _, p := range papers {
-		_, inserted, err := upsertPaper(tx, p)
+	results := make([]UpsertResult, len(papers))
+	for i, p := range papers {
+		results[i].CiteKey, results[i].Inserted, err = upsertPaper(tx, p)
 		if err != nil {
-			return 0, err
-		}
-		if inserted {
-			newCount++
+			return nil, fmt.Errorf("storage upsert batch #%d: %w", i+1, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("storage upsert batch commit: %w", err)
+		return nil, fmt.Errorf("storage upsert batch commit: %w", err)
 	}
-	return newCount, nil
+	return results, nil
 }
 
 // 查询列集合（Upsert 与查询共用，字段顺序必须与 scanPaper 一致）。
 const paperCols = "cite_key, doi, paper_id, title, authors, abstract, year, venue, " +
 	"source, doc_type, url, pdf_url, pmid, arxiv_id, volume, number, pages, citations, fetched_at, " +
-	"publisher, city, institution, access_date, language"
+	"publisher, city, institution, access_date, language, abstract_source, authors_source, year_source, published_doi"
 
 // scanPapers 将结果行扫描为 []model.Paper。
 func scanPapers(rows *sql.Rows) ([]model.Paper, error) {
@@ -434,7 +444,7 @@ func scanPapers(rows *sql.Rows) ([]model.Paper, error) {
 		if err := rows.Scan(&p.CiteKey, &p.DOI, &p.ID, &p.Title, &authorsJSON, &p.Abstract,
 			&p.Year, &p.Venue, &p.Source, &p.DocType, &p.URL, &p.PdfURL, &p.PMID, &p.ArXivID,
 			&p.Volume, &p.Number, &p.Pages, &p.Citations, &fetchedAt,
-			&p.Publisher, &p.City, &p.Institution, &p.AccessDate, &p.Language); err != nil {
+			&p.Publisher, &p.City, &p.Institution, &p.AccessDate, &p.Language, &p.AbstractSource, &p.AuthorsSource, &p.YearSource, &p.PublishedDOI); err != nil {
 			return nil, err
 		}
 		if len(authorsJSON) > 0 {

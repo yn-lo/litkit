@@ -10,11 +10,11 @@ import "github.com/spf13/cobra"
 func newFetchCmd(d *deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "fetch <cite_key|doi>",
-		Short: "取回论文全文（Unpaywall OA → Sci-Hub 兜底，PDF 落盘 + 全文入库）",
+		Short: "取回论文全文（Unpaywall OA → 可选 Sci-Hub 兜底，PDF 落盘 + 全文入库）",
 		Long: `按 cite_key（3-5 字母）或 DOI 取回论文全文。
 
 流程：Unpaywall 按 DOI 解析 OA PDF（需 LITKIT_UNPAYWALL_EMAIL）→ 未命中则
-Sci-Hub 兜底（默认开启，LITKIT_SCI_HUB_URL 可配，失败静默）→ 下载 PDF 落盘
+Sci-Hub 兜底（默认关闭，设置 LITKIT_SCI_HUB_URL 后启用）→ 下载 PDF 落盘
 <WORK_DIR>/downloads/<citeKey>.pdf → 抽取全文缓存入库（papers.fulltext）。
 
 输出 JSON：{ citeKey, pdfPath, fulltext, via }；via = cache | unpaywall | scihub。

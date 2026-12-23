@@ -465,3 +465,15 @@ func TestScorerEngine_TimeoutRespected(t *testing.T) {
 		t.Fatalf("应保留 1 条带错误的失败明细，got %+v", result.PerModel)
 	}
 }
+
+func TestReviewCachedBelowMinimum(t *testing.T) {
+	st := newTestStore(t)
+	key := insertPaperWithAbstract(t, st, "AAA", "Test", "Abstract")
+	eng := &ScorerEngine{store: st, scorers: []Scorer{&mockScorer{modelID: "a", promptVersion: "v1", score: 0.9}}, config: ScoringConfig{MinModels: 2}, promptVersion: "v1"}
+	for i := range 2 {
+		r, err := eng.Score(t.Context(), key, "hash", "Claim", "Abstract")
+		if err != nil || r == nil || r.MeanScore != 0 || !r.Insufficient || r.Cached != (i == 1) {
+			t.Fatalf("attempt %d: %+v %v", i, r, err)
+		}
+	}
+}

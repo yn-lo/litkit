@@ -1,54 +1,38 @@
-# 学术标书（课题申请书）撰写规范 — 注释供 AI 直接读取，修改阈值后无需额外操作。
-# AI 必读：本文档是撰写规定的单一事实源，所有阈值以此处为准。
-#
-# 撰写硬性规定（事前指导）：
-# - 全文中文撰写；英文仅限专业术语首次括注
-# - 引用模式 endnote：报告正文不出现任何内联引用标记（[1] / [1,2] / （作者，年份））；
-#   参考文献统一编号列于报告正文末尾（主要参考文献目录），条目编号连续
-# - 封面、简表、经费预算表、签章页不属于报告正文，不参与字数统计
-# - 待填空项用〔　〕占位（如批件号、签字），AI 禁止编造空项内容
-# - 章节结构按申报单位模板；字数区间逐节校验（见 sections 注释）
-# - 正文禁止自辩、免责与防御性表述（"需要指出的是""必须承认""本文无意""当然，这并不意味着""并非……而是""为避免误解"）：
-#   证据不足就弱化判断或标明待补，不得用辩护句补偿；不足与局限只在对应章节集中陈述一次
-
+# 撰写硬性规定以项目字段为准。写作偏好可调整，事实与引用必须可追溯。
+# 标书封面置于正文前。待填项用〔　〕，按申报单位要求调整章节与字数。
+spec_version: 2
 paper_type: proposal
 lang: zh
-journal: ""
-citation_mode: endnote        # 标书引用模式：正文不内联引用，参考文献置于报告正文末尾
+subtype: ""
+journal: ""  # 期刊名称仅留档
+abstract: {draft: optional, final: required, structured: false}
+citation_mode: endnote
 sections:
-  - 中文摘要                  # ≤400 字
-  - 立项依据                  # 4000—8000 字（含研究内容/目标/方案/创新点/年度计划）
-  - 研究基础                  # 工作基础与工作条件
+  - 立项依据
+  - 研究基础
   - 经费预算
+section_limits:
+  立项依据: [4000, 8000]
 word_counts:
-  total: [5000, 12000]        # 报告正文总字数（不含封面/简表/表格）
-  abstract: [200, 400]        # 中文摘要（多数院内课题限 400 字；草稿默认不写，投稿版前补写）
-  paragraph: [80, 500]        # 标书段落普遍长于论文，放宽上限
+  total: [5000, 12000]
+  abstract: [200, 400]
+  paragraph: [80, 500]
 citation:
-  count: [10, 40]             # 主要参考文献篇数
+  count: [10, 40]
   style: gb7714-2025
-  run_limit: 0                # endnote 模式无内联引用连串问题
+  run_limit: 0
 heading:
   max_level: 3
-  max_length: 30              # 标书标题普遍长于论文（如"拟解决的关键科学问题"）
-  require_numbering: false    # 标书标题多用"（一）（二）/1.2"混合编号，不强制纯数字编号
-repeat_min_len: 10            # R4.10 重复句段检测最小长度：连续片段≥该值且出现≥2 次报潜在冗余；0=默认 10
-boast_words:
-  - 首次证实
-  - 颠覆性
-  - 革命性
-  - 绝无仅有
-  - 前所未有
-  - 极其创新
-  - 突破性
-  - 完美解决
-  - 彻底解决
-  - 完全解决
-  - 史无前例
-  - 划时代
-  - 里程碑式
-  - 改写
-  - 重塑
-  - 无与伦比
-  - 毋庸置疑
-  - 不言而喻
+  max_length: 30
+  require_numbering: false
+repeat_min_len: 10
+p_decimals: 3
+# P 值位数为最少位数，自动修正仅补零。writing 和 structured 供写作者参考。
+writing: {lists: discourage, cross_references: discourage, first_person: discourage}
+# R7.2 用共享词表，boast_exempt 按词豁免，boast_words 列表可完全替换。
+boast_preset: academic-zh
+boast_exempt: []
+# 用 litkit rules 查看编号。等级可选 error、warning、off。
+rule_levels: {R1.4: warning, R8.3: warning}
+skip_rules: []
+extensions: {}

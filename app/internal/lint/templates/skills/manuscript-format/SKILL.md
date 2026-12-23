@@ -5,17 +5,11 @@ description: 学术论文叙事格式（"科研八股文"）总技能，中英�
 
 # 稿件叙事格式（Manuscript Format）
 
-**动手写/改正文前先读**。本技能管"每章写什么、按什么顺序讲故事"——科研八股文的叙事骨架。硬性阈值（标题编号/字数/引用/P 值）以 `.litkit/<type-lang>/manuscript-spec.yaml` 顶部注释与 `litkit verify` 为准（动笔前必须先读该 yaml）；本章节构成与叙事顺序即此处规范。
+先读项目 `manuscript-spec.yaml` 的字段。以下结构和示例是写作建议，按研究设计、投稿要求和项目配置调整。`subtype` 提供写作方向，章节核验仍以 `sections` 为准。
 
-**中英文同构**：同一文稿类型的八股叙事中英文一致；语言仅影响章节命名与阈值，命名对照见各 reference，阈值随 `.litkit/<type-lang>/` spec 区分。
-
-职责分工：
-
-| 层 | 归属 | 内容 |
-|---|---|---|
-| 叙事格式（本章构成、各章任务、写作顺序） | **本技能**（含 references/） | 八股骨架、段落使命 |
-| 硬性阈值（标题编号/字数/引用/P 值） | `manuscript-spec.yaml` + `litkit verify` 规则 | R1.x / R2.x / R8.x |
-| 语言风格（论证定位、承重、修辞、AI 痕迹） | **academic-style** 技能 | 判断性写作质量 |
+- empirical 的 cohort、case_control、cross_sectional、randomized_trial 分别关注随访与失访、病例和对照来源、抽样与测量时点、分配及各组流转。
+- review 的 narrative、scoping、systematic、meta_analysis 分别突出论证脉络、证据分布、可复现筛选与评价、效应合并及异质性。未实施的步骤勿写成已完成。
+- qualitative 的 phenomenology、grounded_theory、thematic_analysis 分别关注经验意义、概念形成与比较、主题生成与具体引语。仅使用可追溯的匿名材料。
 
 ## When to Use
 
@@ -35,15 +29,15 @@ description: 学术论文叙事格式（"科研八股文"）总技能，中英�
 |---|---|---|
 | 实证 empirical | [references/empirical.md](references/empirical.md) | 原始研究：zh「引言→资料与方法→结果→讨论→结论」/ en「Introduction→Methods→Results→Discussion→Conclusion」 |
 | 质性 qualitative | [references/qualitative.md](references/qualitative.md) | 访谈/观察类质性研究（叙述体骨架＋形式自检，含写作工作流、23 条投稿自检、范文库与精炼提纯原则）：zh「引言→方法→结果→讨论→结论」/ en「Introduction→Methods→Results→Discussion→Conclusion」 |
-| 综述 review | [references/review.md](references/review.md) | 叙事性综述：zh「引言→文献检索方法→主题分析→讨论与展望→结论」/ en「Introduction→Literature Search→Thematic Synthesis→Discussion & Outlook→Conclusion」 |
+| 综述 review | [references/review.md](references/review.md) | 叙事性综述：zh「引言→文献检索方法→主题分析→讨论与展望→结论」/ en「Introduction→Literature Search Methods→Thematic Analysis→Discussion and Outlook→Conclusion」 |
 | 书稿 book | [references/book.md](references/book.md) | 书籍/专著：中文编号体系，章节为自洽论证单元 |
 | 标书 proposal | `.litkit/proposal-zh/manuscript-spec.yaml` | 学术标书/课题申请书（中文）：`citation_mode: endnote`，正文不得内联引用 |
 
 ## 图表规范（所有类型共享）
 
-图与表的**默认视觉基线是纯黑白线条 + 三线表**（白底黑线黑字，图案/线型/点形状区分数据，字体字号统一）；**同一结果优先用表，图与表不并用**；配色、分辨率、图注/表注、统计标注、脱敏与生成工具 → [references/figures-tables.md](references/figures-tables.md)。与各类型文档中的"图表"小节配合使用；目标期刊作者指南优先。
+图与表的**默认视觉基线是纯黑白线条 + 三线表**（白底黑线黑字，图案/线型/点形状区分数据，字体字号统一）；同一结果优先选一种呈现方式，有互补作用时可同时使用图表；配色、分辨率、图注/表注、统计标注、脱敏与生成工具 → [references/figures-tables.md](references/figures-tables.md)。与各类型文档中的"图表"小节配合使用；目标期刊作者指南优先。
 
-## 通用叙事骨架（所有类型共享）
+## 实证论文的默认组织方式
 
 全文只讲"一件事"（一条主线），整体呈**沙漏形**：宽（引言）→ 窄（方法+结果）→ 宽（讨论）。
 
@@ -51,7 +45,7 @@ description: 学术论文叙事格式（"科研八股文"）总技能，中英�
 - **方法**：证明可复现。先对象与设计（来源、纳排、抽样），再措施/步骤，再观察指标，最后统计
 - **结果**：只陈述"发现了什么"，不解释"为什么"。顺序与方法指标一一对应
 - **讨论**：解释"意味着什么"。开头回扣目的 → 逐点对齐结果（一段对应一个结果）→ 机制与意义 → 局限展望
-- **结果-讨论对齐铁律**：**结果写了几个要点，讨论就按相同次序安排几段**
+- 讨论需覆盖主要发现，相关结果可以合并讨论
 
 ## 章节职责边界（实证/质性研究报告通用）
 
@@ -74,11 +68,11 @@ description: 学术论文叙事格式（"科研八股文"）总技能，中英�
 
 ---
 
-## 摘要（Abstract，结构式）
+## 摘要（Abstract）
 
-按「目的 / 方法 / 结果 / 结论」四段，全文故事浓缩，无引用，字数区间见 spec.yaml。
+结构式摘要可按「目的 / 方法 / 结果 / 结论」组织。非结构式摘要按期刊要求写成连续段落。
 
-草稿版默认不写摘要；仅在准备输出投稿版前补写（流程见 litkit 技能「输出版本」），此时 verify 的 R8.2 摘要字数与 R4.9 摘要禁引用生效。
+按 abstract.draft 和 abstract.final 决定摘要要求。终稿含摘要时检查 R8.2 字数与 R4.9 引用。
 
 ## 标题（Title）
 

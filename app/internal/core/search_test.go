@@ -444,6 +444,10 @@ func TestSearch_KeepNoAbstract_NoUpsert(t *testing.T) {
 	if st.Total != 0 {
 		t.Fatalf("无摘要论文不应入库（FR-LIB-01），got %d", st.Total)
 	}
+	res, err = s.Search(t.Context(), "q", SearchOptions{AllowNoAbstract: true})
+	if err != nil || len(res.Papers) != 1 || res.Papers[0].CiteKey == "" {
+		t.Fatalf("explicit opt-in failed %+v %v", res, err)
+	}
 }
 
 // ---- 上下文取消 ----
@@ -527,6 +531,10 @@ func TestSearch_NoAbstractSourceExcluded(t *testing.T) {
 	}
 	if _, ok := res.SourceResults["noabs"]; ok {
 		t.Fatal("noabs 源不应出现在 SourceResults 中")
+	}
+	res, err := s.Search(t.Context(), "q", SearchOptions{Sources: []string{"noabs"}, KeepNoAbstract: true})
+	if err != nil || len(res.Papers) != 1 || srcNoAbs.Calls() != 1 {
+		t.Fatalf("explicit source ignored: %+v %v", res, err)
 	}
 }
 
@@ -663,3 +671,38 @@ func (c *capturingSource) Search(ctx context.Context, query string, opts sources
 type defaultDisabledSource struct{ fakeSource }
 
 func (d *defaultDisabledSource) DefaultEnabled() bool { return false }
+
+func TestReviewStableSourceOrder(t *testing.T) {
+	a := &fakeSource{name: "a", hasAbstract: true, papers: []model.Paper{paperWithAbstract("Paper", "10.1/test", "included")}}
+	b := &fakeSource{name: "b", hasAbstract: true, papers: []model.Paper{paperWithAbstract("Paper", "10.1/test", "excluded")}}
+	s := NewSearcher(newFakeRegistry(a, b), nil, 0, 0)
+	for _, d := range []time.Duration{0, 40 * time.Millisecond} {
+		a.delay = d
+		b.delay = 40*time.Millisecond - d
+		res, err := s.Search(t.Context(), "paper", SearchOptions{Exclude: []string{"excluded"}})
+		if err != nil || res.Total != 1 || res.Papers[0].Abstract != "included" {
+			t.Fatalf("order %v: %+v %v", d, res, err)
+		}
+	}
+}
+
+func TestSearchChecksPublicationYearBeforeDedup(t *testing.T) {
+	src := &fakeSource{name: "pubmed", hasAbstract: true, papers: []model.Paper{
+		{Title: "Online first", DOI: "10.1/same", Year: 2026, Abstract: "A"},
+		{Title: "Published", DOI: "10.1/same", Year: 2024, Abstract: "B"},
+		{Title: "Older", Year: 2023, Abstract: "C"},
+		{Title: "Unknown", Abstract: "D"},
+	}}
+	s := NewSearcher(newFakeRegistry(src), nil, 0, 0)
+	for _, tc := range []struct{ year, since, total, raw int }{
+		{2024, 2025, 1, 1}, {0, 2024, 1, 2}, {0, 0, 3, 4},
+	} {
+		r, err := s.Search(t.Context(), "education", SearchOptions{Year: tc.year, Since: tc.since})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Total != tc.total || len(r.SourceResults[src.name]) != tc.raw || (tc.year != 0 && r.Papers[0].Year != tc.year) {
+			t.Errorf("year %d since %d: got %d total, %d by source", tc.year, tc.since, r.Total, len(r.SourceResults[src.name]))
+		}
+	}
+}

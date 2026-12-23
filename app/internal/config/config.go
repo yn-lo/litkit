@@ -51,6 +51,7 @@ const (
 type Config struct {
 	EnvFile               string // 实际加载的 .env 路径（空表示未加载文件）
 	WorkDir               string
+	LangDefaulted         bool     // 未显式指定语言时允许 CLI 从项目规范推断
 	Lang                  string   // 默认 zh（FR-CONFIG-04）
 	HTTPTimeoutMS         int      // 默认 15000
 	HTTPRetries           int      // 默认 2
@@ -66,7 +67,7 @@ type Config struct {
 	IEEEAPIKey            string
 	ACMAPIKey             string
 	UnpaywallEmail        string // 全文 OA 解析（Unpaywall，FR-FETCH-02）
-	SciHubURL             string // Sci-Hub 兜底镜像（默认 https://sci-hub.se，FR-FETCH-03）
+	SciHubURL             string // Sci-Hub 可选兜底镜像（默认关闭）
 	FetchDownloadDir      string // 全文 PDF 落盘目录（默认 <WorkDir>/downloads；.env 中相对路径锚定该 .env 目录）
 	LLMAPIKey             string // LLM 评分 API key（FR-LINT-08，全局回落）
 	LLMBaseURL            string // LLM API base URL（自托管 / 代理 endpoint，全局回落）
@@ -117,6 +118,7 @@ func loadFrom(projectFile string) (*Config, error) {
 	cfg := &Config{
 		EnvFile:               projectFile,
 		WorkDir:               resolveWorkDir(os.Getenv("LITKIT_WORK_DIR"), anchorFile(projectFile, fromFile, "LITKIT_WORK_DIR")),
+		LangDefaulted:         os.Getenv("LITKIT_LANG") == "",
 		Lang:                  getenvDefault("LITKIT_LANG", DefaultLang),
 		HTTPTimeoutMS:         getenvInt("LITKIT_HTTP_TIMEOUT_MS", DefaultHTTPTimeoutMS),
 		HTTPRetries:           getenvInt("LITKIT_HTTP_RETRIES", DefaultHTTPRetries),
@@ -132,7 +134,7 @@ func loadFrom(projectFile string) (*Config, error) {
 		IEEEAPIKey:            os.Getenv("LITKIT_IEEE_API_KEY"),
 		ACMAPIKey:             os.Getenv("LITKIT_ACM_API_KEY"),
 		UnpaywallEmail:        os.Getenv("LITKIT_UNPAYWALL_EMAIL"),
-		SciHubURL:             getenvDefault("LITKIT_SCI_HUB_URL", "https://sci-hub.se"),
+		SciHubURL:             strings.TrimSpace(os.Getenv("LITKIT_SCI_HUB_URL")),
 		FetchDownloadDir:      resolveDir(os.Getenv("LITKIT_FETCH_DOWNLOAD_DIR"), anchorFile(projectFile, fromFile, "LITKIT_FETCH_DOWNLOAD_DIR")),
 		LLMAPIKey:             os.Getenv("LITKIT_LLM_API_KEY"),
 		LLMBaseURL:            os.Getenv("LITKIT_LLM_BASE_URL"),

@@ -63,12 +63,12 @@ owner: litkit-core
 
 ## M4 撰写约束（lint / harness）
 
-**范围**：.litkit 模板、事前指导（AGENTS.md 撰写硬性规定）、verify 命令。
+**范围**：.litkit 模板、事前指导（AGENTS.md 导航和项目规范）、verify 命令。
 
 | 任务 | 对应 FR |
 |---|---|
-| internal/lint：ManuscriptSpec 解析/校验、`.litkit/` 生成、撰写硬性规定（spec yaml 顶部注释） | FR-LINT-01/07/10 |
-| templates/：manuscript-spec.yaml（含撰写硬性规定注释）、verifier_models.json、AGENTS.md（使用地图）、skills/（litkit / academic-style / manuscript-format） | FR-LINT-01/06/10 |
+| internal/lint：ManuscriptSpec 解析/校验、`.litkit/` 生成、写作要求与偏好（spec YAML 字段） | FR-LINT-01/07/10 |
+| templates/：manuscript-spec.yaml（含写作要求与偏好）、verifier_models.json、AGENTS.md（使用地图）、skills/（litkit / academic-style / manuscript-format） | FR-LINT-01/06/10 |
 | `litkit init`：--type review/empirical/qualitative/book/proposal（preset 阈值）、--lang zh/en、--journal NAME（目标期刊）、--force | FR-LINT-01/09 |
 | zh 规则集实现（全半角/引号/句式冗余/的地得/AI 痕迹） | FR-LINT-02/04 |
 | en 规则集实现（语法/时态/冠词/措辞/AI 痕迹） | FR-LINT-03/04 |
@@ -80,7 +80,7 @@ owner: litkit-core
 >
 > **设计收敛（原计划已废弃）**：`rules.md` / `checklist.md` 独立文件、AGENTS.md 渲染撰写段
 > （`RenderWritingRules`）、`--refresh` 三者均未实现且不再需要——规则由 `litkit rules` 查询，
-> M 类人工项由 `verify` 的 `manualChecklist` 字段输出，撰写规定以 `manuscript-spec.yaml` 顶部注释为
+> M 类人工项由 `verify` 的 `manualChecklist` 字段输出，撰写规定以 `manuscript-spec.yaml` 字段为
 > 单一事实源（AGENTS.md 仅是引用它的地图），故不存在需要重新渲染同步的下游产物。
 
 **产出**：`litkit init` 在宿主项目生成 `.litkit/` + `.agents/skills/`（事前指导）；`litkit verify` 输出三要素 issues（事后兜底）。

@@ -7,7 +7,7 @@
 //   - 运行错误（网络、解析、入库失败）向上返回，不伪装成 Unresolved
 //
 // 正式样式由 CSL 引擎渲染；preview/草稿视图是独立的 Go 实现（不依赖引擎）。
-// 同一论文（ComputeID 去重）无论被引用几次只占一个编号，按首次出现顺序编号。
+// 同一论文（优先按 citeKey 去重）无论被引用几次只占一个编号，按首次出现顺序编号。
 
 package core
 
@@ -22,13 +22,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"litkit/internal/csl"
 	"litkit/internal/model"
+	"litkit/internal/util/textutil"
 )
 
 // PaperStore 手稿流水线所需的最小存储接口（便于测试注入 fake）。
@@ -55,6 +55,7 @@ type ManuscriptResult struct {
 // RestoreMap 投稿版还原映射：记录渲染后正文的引用位置与原文占位符。
 // 随投稿版一起落盘（{base}_{ts}.restore.json），供 `litkit restore` 精确还原草稿。
 type RestoreMap struct {
+	HadBOM          bool          `json:"hadBOM,omitempty"`
 	Version         int           `json:"version"`
 	FormattedSHA256 string        `json:"formattedSha256"` // 投稿版 md 全文 SHA256，防止映射与正文错配
 	BodyBytes       int           `json:"bodyBytes"`       // 正文字节数（不含文末参考文献）
@@ -81,44 +82,51 @@ type ResolvedItem struct {
 
 // ResolvedManuscript 解析完成、尚未渲染的手稿。
 type ResolvedManuscript struct {
-	Source     string // 展开引用组后的正文
+	HadBOM     bool
+	Source     string // 未改写的正文
 	Items      []ResolvedItem
 	Papers     []model.Paper
 	Unresolved []string
 }
-
-// placeholderRe 匹配 [@token] 占位符（token 内不含 [ 与 ]；空 token [@] 天然不匹配）。
-var placeholderRe = regexp.MustCompile(`\[@([^\[\]]+)\]`)
-
-// bodyCiteRe 匹配正文中的裸 [@citeKey] 占位符（与 placeholderRe 配合：前者用于分组展开，
-// 后者用于实际解析）。3-5 字母以支持 cite_key 空间耗尽升 4/5。
-var bodyCiteRe = regexp.MustCompile(`\[@([a-zA-Z]{3,5}(?:\s*,\s*[a-zA-Z]{3,5})*)\]`)
-
-// idTypePrefixes 支持的反查前缀（小写，与 MetadataFetcher.Fetch 的 id_type 对应）。
-var idTypePrefixes = []string{"doi:", "pmid:", "arxiv:", "title:"}
 
 // ResolveManuscript 解析手稿中的占位符并建立引用表，不产生任何渲染结果。
 //
 // 语义未命中（库中无此条目）只记入 Unresolved 不中断流水线；运行错误向上返回。
 // 先解析一次，正式渲染与 preview 视图共享同一结果，避免 [@doi:] 重复联网反查。
 func ResolveManuscript(ctx context.Context, store PaperStore, fetcher Fetcher, src string) (*ResolvedManuscript, error) {
-	src = expandCiteGroupsProtected(src)
-	matches := placeholderRe.FindAllStringSubmatchIndex(src, -1)
+	return ResolveWithOptions(ctx, store, fetcher, src, false)
+}
+
+// ResolveWithOptions 仅在明确允许时将无摘要的反查结果入库。
+func ResolveWithOptions(ctx context.Context, store PaperStore, fetcher Fetcher, src string, allowNoAbstract bool) (*ResolvedManuscript, error) {
+	hadBOM := strings.HasPrefix(src, "\uFEFF")
+	src = strings.TrimPrefix(src, "\uFEFF")
+	matches := textutil.CitationRE.FindAllStringSubmatchIndex(src, -1)
 	protected := markdownCodeRanges(src)
 	items := make([]ResolvedItem, 0, len(matches))
 	for _, m := range matches {
-		if !insideCodeRange(protected, m[0], m[1]) {
-			items = append(items, ResolvedItem{
-				Start: m[0], End: m[1], Token: src[m[2]:m[3]], Raw: src[m[0]:m[1]],
-			})
+		if insideCodeRange(protected, m[0], m[1]) {
+			continue
+		}
+		tokens := textutil.CitationTokens(src[m[2]:m[3]])
+		start := m[0]
+		for _, token := range tokens {
+			raw := src[m[0]:m[1]]
+			if len(tokens) > 1 {
+				raw = "[@" + token + "]"
+			}
+			// 仅首项消费原始占位符，其余成员在同一末尾位置插入。部分未解析时也能精确还原。
+			items = append(items, ResolvedItem{Start: start, End: m[1], Token: token, Raw: raw})
+			start = m[1]
 		}
 	}
 	res := &ResolvedManuscript{
 		Source:     src,
+		HadBOM:     hadBOM,
 		Items:      items,
 		Unresolved: make([]string, 0),
 	}
-	seen := make(map[string]int)             // paper.ID → Papers 下标
+	seen := make(map[string]int)             // CSL item ID → Papers 下标
 	unseen := make(map[string]bool)          // 已记入 Unresolved 的 token（去重）
 	resolved := make(map[string]tokenResult) // 同一 token 只查库/联网一次
 
@@ -130,7 +138,7 @@ func ResolveManuscript(ctx context.Context, store PaperStore, fetcher Fetcher, s
 		token := m.Token
 		r, ok := resolved[token]
 		if !ok {
-			r.paper, r.err = resolvePaper(ctx, store, fetcher, token)
+			r.paper, r.err = resolvePaper(ctx, store, fetcher, token, allowNoAbstract)
 			resolved[token] = r
 		}
 		if r.err != nil {
@@ -148,10 +156,11 @@ func ResolveManuscript(ctx context.Context, store PaperStore, fetcher Fetcher, s
 		if p.ID == "" {
 			p.ID = p.ComputeID()
 		}
-		idx, ok := seen[p.ID]
+		id := csl.ItemID(*p)
+		idx, ok := seen[id]
 		if !ok {
 			idx = len(res.Papers)
-			seen[p.ID] = idx
+			seen[id] = idx
 			res.Papers = append(res.Papers, *p)
 		}
 		m.PaperIndex = idx
@@ -179,52 +188,50 @@ func FormatManuscript(res *ResolvedManuscript, style *csl.Style) (*ManuscriptRes
 		Papers:      res.Papers,
 		Unresolved:  res.Unresolved,
 	}
-	spans := make([]RestoreSpan, 0, len(res.Items))
+	// 先向 CSL 提交所有簇，再用最终标记计算正文与还原偏移。
+	var groups [][]ResolvedItem
+	for i := 0; i < len(res.Items); {
+		j := i + 1
+		if res.Items[i].PaperIndex >= 0 {
+			for j < len(res.Items) && res.Items[j].PaperIndex >= 0 && strings.Trim(res.Source[res.Items[j-1].End:res.Items[j].Start], " \t") == "" {
+				j++
+			}
+			ids := make([]string, 0, j-i)
+			for _, it := range res.Items[i:j] {
+				ids = append(ids, csl.ItemID(res.Papers[it.PaperIndex]))
+			}
+			if _, err := renderer.Cite(ids...); err != nil {
+				return nil, err
+			}
+		}
+		groups = append(groups, res.Items[i:j])
+		i = j
+	}
+	marks := renderer.CitationMarks()
+	spans := make([]RestoreSpan, 0, len(groups))
 	var b strings.Builder
 	pos := 0
-	for i := 0; i < len(res.Items); {
-		it := res.Items[i]
-		if it.PaperIndex < 0 {
-			b.WriteString(res.Source[pos:it.Start])
-			b.WriteString(it.Raw)
-			pos = it.End
-			i++
-			continue
-		}
-		// 收集相邻已解析占位符（间隙仅空白），作为一个引用簇交给 CSL。
-		group := []ResolvedItem{it}
-		j := i + 1
-		for j < len(res.Items) &&
-			res.Items[j].PaperIndex >= 0 &&
-			strings.TrimSpace(res.Source[res.Items[j-1].End:res.Items[j].Start]) == "" {
-			group = append(group, res.Items[j])
-			j++
-		}
-		b.WriteString(res.Source[pos:group[0].Start])
-		ids := make([]string, 0, len(group))
-		for _, g := range group {
-			ids = append(ids, csl.ItemID(res.Papers[g.PaperIndex]))
-		}
-		mark, err := renderer.Cite(ids...)
-		if err != nil {
-			return nil, err
+	for _, group := range groups {
+		first, last := group[0], group[len(group)-1]
+		b.WriteString(res.Source[pos:first.Start])
+		pos = last.End
+		raw := res.Source[first.Start:pos]
+		mark := first.Raw
+		if first.PaperIndex >= 0 {
+			mark, marks = marks[0], marks[1:]
+			for _, it := range group {
+				out.CitationMap[it.Token] = mark
+			}
 		}
 		start := b.Len()
 		b.WriteString(mark)
-		spans = append(spans, RestoreSpan{
-			Start: start,
-			End:   b.Len(),
-			Raw:   res.Source[group[0].Start:group[len(group)-1].End],
-		})
-		for _, g := range group {
-			out.CitationMap[g.Token] = mark
+		if raw != mark {
+			spans = append(spans, RestoreSpan{Start: start, End: b.Len(), Raw: raw})
 		}
-		pos = group[len(group)-1].End
-		i = j
 	}
 	b.WriteString(res.Source[pos:])
 	out.Text = b.String()
-	out.Restore = &RestoreMap{Version: RestoreMapVersion, BodyBytes: b.Len(), Spans: spans}
+	out.Restore = &RestoreMap{Version: RestoreMapVersion, HadBOM: res.HadBOM, BodyBytes: b.Len(), Spans: spans}
 	out.Bibliography, err = renderer.Bibliography()
 	if err != nil {
 		return nil, err
@@ -256,48 +263,6 @@ func FormatPreview(res *ResolvedManuscript) *ManuscriptResult {
 	out.Text = b.String()
 	out.Bibliography = previewBibliography(res.Papers)
 	return out
-}
-
-// expandCiteGroupsProtected 仅改写正文中的裸引用组，代码示例保持原样。
-func expandCiteGroupsProtected(src string) string {
-	ranges := markdownCodeRanges(src)
-	matches := bodyCiteRe.FindAllStringIndex(src, -1)
-	if len(matches) == 0 {
-		return src
-	}
-	var b strings.Builder
-	pos := 0
-	for _, m := range matches {
-		b.WriteString(src[pos:m[0]])
-		raw := src[m[0]:m[1]]
-		if insideCodeRange(ranges, m[0], m[1]) {
-			b.WriteString(raw)
-		} else {
-			b.WriteString(expandCiteGroup(raw))
-		}
-		pos = m[1]
-	}
-	b.WriteString(src[pos:])
-	return b.String()
-}
-
-func expandCiteGroup(raw string) string {
-	body := raw[2 : len(raw)-1]
-	if _, _, ok := splitPrefixed(body); ok {
-		return raw
-	}
-	parts := strings.Split(body, ",")
-	if len(parts) == 1 {
-		return raw
-	}
-	var b strings.Builder
-	for i, part := range parts {
-		if i > 0 {
-			b.WriteByte(' ')
-		}
-		b.WriteString("[@" + strings.TrimSpace(part) + "]")
-	}
-	return b.String()
 }
 
 // markdownRange 是源码中的半开字节区间。
@@ -434,11 +399,11 @@ func insideCodeRange(ranges []markdownRange, start, end int) bool {
 //
 // 裸 token → 视为 citeKey 查库（先精确，未命中再 strings.ToUpper 一次）；
 // 带前缀 → MetadataFetcher.Fetch 现场反查，成功后 UpsertPaper 入库并以返回的 citeKey 补回。
-func resolvePaper(ctx context.Context, store PaperStore, fetcher Fetcher, token string) (*model.Paper, error) {
+func resolvePaper(ctx context.Context, store PaperStore, fetcher Fetcher, token string, allowNoAbstract bool) (*model.Paper, error) {
 	if store == nil {
 		return nil, fmt.Errorf("manuscript: 未初始化文献库，无法解析 %s", token)
 	}
-	if idType, ident, ok := splitPrefixed(token); ok {
+	if idType, ident, ok := textutil.Identifier(token); ok {
 		if ident == "" || fetcher == nil {
 			return nil, nil
 		}
@@ -446,7 +411,7 @@ func resolvePaper(ctx context.Context, store PaperStore, fetcher Fetcher, token 
 		if err != nil {
 			return nil, fmt.Errorf("manuscript: 反查 %s 失败: %w", token, err)
 		}
-		if p == nil {
+		if p == nil || (!allowNoAbstract && !p.HasAbstract()) {
 			return nil, nil
 		}
 		key, _, err := store.UpsertPaper(*p)
@@ -461,18 +426,6 @@ func resolvePaper(ctx context.Context, store PaperStore, fetcher Fetcher, token 
 		return p, err
 	}
 	return store.GetByCiteKey(strings.ToUpper(token))
-}
-
-// splitPrefixed 识别带前缀 token，返回 (idType, identifier, 是否带前缀)。
-// 前缀大小写不敏感（如 DOI: 等同 doi:）；identifier 去首尾空白。
-func splitPrefixed(token string) (string, string, bool) {
-	lower := strings.ToLower(token)
-	for _, pfx := range idTypePrefixes {
-		if strings.HasPrefix(lower, pfx) {
-			return strings.TrimSuffix(pfx, ":"), strings.TrimSpace(token[len(pfx):]), true
-		}
-	}
-	return "", "", false
 }
 
 // previewMark 预览模式内联标记：有 DOI 用 [@doi:{DOI} — {标题}]，否则 [@标题]。
@@ -570,7 +523,7 @@ const (
 // ManuscriptStamp 生成产物文件名时间戳（精确到毫秒，所有产物共用同一值）。
 // 毫秒级避免 AI 重试或并发调用在同一秒内静默覆盖上一批产物。
 func ManuscriptStamp(t time.Time) string {
-	return t.Format("20060102_150405_000")
+	return fmt.Sprintf("%s_%03d", t.Format("20060102_150405"), t.Nanosecond()/int(time.Millisecond))
 }
 
 // RefListHeading 文末文献节标题：英文模式用 References，其余用 参考文献。
@@ -609,6 +562,9 @@ func RestoreDraft(formatted []byte, m *RestoreMap) ([]byte, error) {
 	}
 	body := formatted[:m.BodyBytes]
 	var out bytes.Buffer
+	if m.HadBOM {
+		out.WriteString("\uFEFF")
+	}
 	last := 0
 	for _, s := range m.Spans {
 		if s.Start < last || s.End < s.Start || s.End > len(body) {

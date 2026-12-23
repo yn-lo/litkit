@@ -57,7 +57,7 @@ LITKIT_SEARCH_SOURCES / LITKIT_SEARCH_EXCLUDE_SOURCES 控制；
 					Name:        s.Name(),
 					Searchable:  true, // 注册到 registry 即视为可检索
 					HasAbstract: s.HasAbstract(),
-					Enabled:     enabled[s.Name()],
+					Enabled:     enabled[s.Name()] && s.HasAbstract(),
 				})
 			}
 			enc := json.NewEncoder(os.Stdout)

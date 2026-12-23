@@ -4,19 +4,23 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 )
 
 // Source 表示一个待验证的 Markdown 文件。
 type Source struct {
-	Path    string
-	Lines   []string // 原始行（行号从 1 开始，索引 0 对应第 1 行）
-	Body    []string // 正文行（排除代码块/参考文献/表格）
-	HasRefs bool     // 是否含参考文献段
+	Path     string
+	Lines    []string // 原始行（行号从 1 开始，索引 0 对应第 1 行）
+	Body     []string // 正文行（排除代码块/参考文献/表格）
+	RefCount int      // 文末编号条目数（endnote）
+	HasRefs  bool     // 是否含参考文献段
 
 	// bodyIdx 记录 Body[i] 对应的原始行号（1 起），供规则定位违规行。
 	bodyIdx []int
 }
+
+var refEntry = regexp.MustCompile(`^(?:\[\d+\]|\d+[.、)])\s*\S`)
 
 // isRefsHeading 仅识别规范的参考文献标题及有限别名，避免把
 // “References to methods”等普通章节误判为参考文献段。
@@ -101,6 +105,9 @@ func parseSourceWithSpec(path string, spec *ManuscriptSpec) (*Source, error) {
 			continue
 		}
 		if inRefs {
+			if refEntry.MatchString(trimmed) {
+				src.RefCount++
+			}
 			continue
 		}
 		// 表格行排除
@@ -184,7 +191,7 @@ func firstSectionLine(lines []string, spec *ManuscriptSpec) int {
 
 // BodyContent 返回以 \n 连接的正文文本（供 core.ExtractCiteSentences 使用）。
 func (s *Source) BodyContent() string {
-	return strings.Join(s.Body, "\n")
+	return strings.Join(markdownTextForCheck(s.Body), "\n")
 }
 
 // BodyLineNumbers 返回 Body 各行对应的原始行号。

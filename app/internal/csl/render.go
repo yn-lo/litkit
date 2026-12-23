@@ -4,6 +4,7 @@ package csl
 
 import (
 	"fmt"
+	"strconv"
 
 	"litkit/internal/model"
 )
@@ -46,6 +47,15 @@ func (r *Renderer) Cite(ids ...string) (string, error) {
 		items = append(items, it)
 	}
 	return r.eng.Cite(items...)
+}
+
+// CitationMarks 按提交顺序取回消歧后的全部正文标记。
+func (r *Renderer) CitationMarks() []string {
+	marks := make([]string, r.eng.nextID)
+	for i := range marks {
+		marks[i] = r.eng.marks["lk"+strconv.Itoa(i+1)]
+	}
+	return marks
 }
 
 // Bibliography 返回文末参考文献条目（按样式排序/编号）。

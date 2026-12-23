@@ -215,7 +215,8 @@ func (p *PubmedSource) esearch(ctx context.Context, query string, opts SearchOpt
 	q.Set("retmax", strconv.Itoa(ensureMax(opts.MaxResults, defaultMaxResults)))
 	q.Set("retmode", "xml")
 	if opts.Year != 0 {
-		// 服务端年份过滤（PubMed 原生支持）
+		// 按相关性取候选，避免最新入库的跨年卷期占满单年检索的前几条。
+		q.Set("sort", "relevance")
 		q.Set("datetype", "pdat")
 		q.Set("mindate", strconv.Itoa(opts.Year))
 		q.Set("maxdate", strconv.Itoa(opts.Year))

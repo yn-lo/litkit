@@ -1,110 +1,40 @@
-# 书籍编校撰写规范（医学书稿编校细则 yueshu.md）— 注释供 AI 直接读取，修改阈值后无需额外操作。
-# AI 必读：本文档是撰写规定的单一事实源，所有阈值以此处为准。
-#
-# 撰写硬性规定（事前指导）：
-# - 全文中文撰写；英文仅限专业术语首次括注（全称小写 + 缩略语大写，如 "腹腔间室综合征(abdominal compartment syndrome，ACS)"）
-# - 标题结构：首个标题为书名（不编号）；章节采用中文编号体系（# 第一章、## 第一节、### 一、#### （一）），
-#   禁用 1.1.1 国际点分编号；1～5 级标题一般不标注英文
-# - 数字：一律阿拉伯数字；范围用波浪线（10%～16%），年份范围用一字线（1988—1998年）；
-#   百分号只在范围末（50%～80%，不用 50～80%）
-# - 单位：除时间单位（5～8天、6小时）外一律用符号（mg、cm），禁用中文单位词（毫克、厘米）与英制单位（磅、英寸）
-# - 图表按章编序（图 1-1、表 5-1），先引见后出现；表用三横线表
-# - 正文禁止：列表、加粗、AI 痕迹词（"首次证实""颠覆性"）
-# - 正文禁止自辩、免责与防御性表述（"需要指出的是""必须承认""本书无意""当然，这并不意味着""并非……而是""为避免误解"）：
-#   证据不足就弱化判断或标明待补，不得用辩护句补偿；局限只在对应章节集中陈述一次
-
+# 撰写硬性规定以项目字段为准。写作偏好可调整，事实与引用必须可追溯。
+# 书稿按章、节组织，图表按章编号。百分数范围示例为 50%～80%。
+spec_version: 2
 paper_type: book
 lang: zh
-journal: ""
-sections: []            # 书籍按"章"成册，章节完整性（R1.5）不启用
+subtype: ""
+journal: ""  # 期刊名称仅留档
+abstract: {draft: optional, final: optional, structured: false}
+sections: []
+section_limits: {}
 word_counts:
-  total: [500, 20000]   # 单章文件总字数 [最小, 最大]
-  abstract: [200, 500]  # 摘要字数（书籍通常无摘要标题，规则不触发；草稿默认不写，投稿版前补写）
-  paragraph: [50, 2000] # 段落字数 [最小, 最大]
+  total: [500, 20000]
+  abstract: [200, 500]
+  paragraph: [50, 2000]
 citation:
-  count: [10, 200]      # 单章引用篇数 [最小, 最大]
-  style: gb7714-2025        # 引用格式：gb7714-2025 | apa | ieee
-  run_limit: 3          # 连续引用聚集上限（R5.3）：连续 run_limit+1 个引用连串违规；0=默认 3
-  max_age_years: 10         # R5.8 引用时效硬档：文献年份距今超过该值提示（逐篇）；0=默认 10
-  warn_age_years: 5         # R5.8 引用时效软档：距今超过该值的篇数作两档汇总提示；0=默认 5
-  self_citation_authors: [] # R5.9 自引检查：作者本人署名（如 [Smith]），空=不启用
-  self_citation_max_ratio: 0.15  # R5.9 自引比例上限；0=默认 0.15
+  count: [10, 200]
+  style: gb7714-2025
+  run_limit: 3
+  max_age_years: 10
+  warn_age_years: 5
+  self_citation_authors: []
+  self_citation_max_ratio: 0.15
 heading:
-  max_level: 7          # 标题最大层级（yueshu.md 七级标题体系）
-  max_length: 20        # 标题最大字数（末尾无标点）
-  require_numbering: true # 标题必须带中文编号（第一篇/第一章/一、/（一）/1./（1））
-book_top_level: auto    # 文件顶层标题级别：auto（默认，整本/单章/单节文件均兼容）| book（整本书单文件，首标题须为书名）| chapter（一章一文件）| section（一节一文件）
-skip_rules: []          # 永久跳过的规则 ID（等效每次 verify --skip，如 [R3.4, R8.1]）；空=全部启用
-style_exempt_terms:         # R4.5 术语黑名单豁免词（学科术语/固定搭配），空=不豁免
-  # - 稳健估计
-forbidden_terms:            # R7.3 自定义正文禁用字词（词组或单个符号），逐条可带自定义违规提示 note
-  # - term: Ⓡ
-  #   note: 禁用注册商标符号
-repeat_min_len: 10          # R4.10 重复句段检测最小长度：连续片段≥该值且出现≥2 次报潜在冗余；0=默认 10
-boast_words:
-  - 首次证实
-  - 颠覆性
-  - 革命性
-  - 绝无仅有
-  - 前所未有
-  - 极其创新
-  - 突破性
-  - 独创
-  - 首创
-  - 完美解决
-  - 彻底解决
-  - 完全解决
-  - 根本性突破
-  - 史无前例
-  - 划时代
-  - 里程碑式
-  - 开创性
-  - 改写
-  - 重塑
-  - 范式
-  - 范式转变
-  - 范式转换
-  - 协同
-  - 赋能
-  - 解锁
-  - 释放
-  - 催化
-  - 驾驭
-  - 深耕
-  - 织就
-  - 画卷
-  - 景观
-  - 领域
-  - 基石
-  - 灯塔
-  - 枢纽
-  - 无缝
-  - 稳健
-  - 全面
-  - 关键
-  - 至关重要
-  - 不可或缺
-  - 精妙
-  - 细致入微
-  - 深刻
-  - 显著
-  - 卓越
-  - 非凡
-  - 无与伦比
-  - 引人瞩目
-  - 令人瞩目
-  - 值得注意的是
-  - 需要指出的是
-  - 不容忽视
-  - 毋庸置疑
-  - 不言而喻
-  - 众所周知
-  - 总而言之
-  - 综上所述
-  - 在当今
-  - 在当下
-  - 日新月异
-  - 蓬勃发展
-  - 方兴未艾
-  - 奠定
-  - 破局
+  max_level: 7
+  max_length: 20
+  require_numbering: true
+book_top_level: auto
+style_exempt_terms: []
+forbidden_terms: []
+repeat_min_len: 10
+p_decimals: 3
+# P 值位数为最少位数，自动修正仅补零。writing 和 structured 供写作者参考。
+writing: {lists: discourage, cross_references: discourage, first_person: discourage}
+# R7.2 用共享词表，boast_exempt 按词豁免，boast_words 列表可完全替换。
+boast_preset: academic-zh
+boast_exempt: []
+# 用 litkit rules 查看编号。等级可选 error、warning、off。
+rule_levels: {R1.4: warning, R8.3: warning}
+skip_rules: []
+extensions: {}

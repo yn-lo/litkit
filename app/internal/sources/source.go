@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"litkit/internal/model"
@@ -27,6 +28,17 @@ type SearchOptions struct {
 	// 支持的源把该条件下推到服务端，避免「先按 -n 截断、后本地过滤」导致整源召回为空
 	// （FR-SEARCH-03）。不支持该条件的源忽略本字段。
 	RequireAbstract bool
+}
+
+// FilterYears 按最终著录年份过滤。源端可能同时匹配在线发表和卷期出版日期。
+func (o SearchOptions) FilterYears(papers []model.Paper) []model.Paper {
+	if o.Year != 0 {
+		return slices.DeleteFunc(papers, func(p model.Paper) bool { return p.Year != o.Year })
+	}
+	if o.Since != 0 {
+		return slices.DeleteFunc(papers, func(p model.Paper) bool { return p.Year < o.Since })
+	}
+	return papers
 }
 
 // 文档类型常量（FR-REF-03 引用渲染按类型区分；goconst 避免字面量重复）。
@@ -65,6 +77,9 @@ type DefaultSource interface {
 
 // IsDefaultEnabled 报告源是否参与默认检索（未实现 DefaultSource 视为 true）。
 func IsDefaultEnabled(s PaperSource) bool {
+	if !s.HasAbstract() {
+		return false
+	}
 	if d, ok := s.(DefaultSource); ok {
 		return d.DefaultEnabled()
 	}
@@ -74,13 +89,13 @@ func IsDefaultEnabled(s PaperSource) bool {
 // PaperSource 学术源统一抽象（FR-SRC-01）。
 //
 // 新增源只需实现本接口并在 registry 注册（FR-SRC-18）。
-// 检索源必须提供摘要（HasAbstract 返回 true）；无摘要源不纳入检索（FR-SRC-19）。
+// 无摘要源不纳入默认检索，须显式选用（FR-SRC-19）。
 type PaperSource interface {
 	// Name 源标识（如 "arxiv"、"pubmed"），全小写，用作注册键与缓存键。
 	Name() string
 	// Search 检索（ctx 控制超时与取消）；单源失败由调用方归入 errors（FR-SEARCH-01）。
 	Search(ctx context.Context, query string, opts SearchOptions) ([]model.Paper, error)
-	// HasAbstract 该源是否提供摘要。检索源必须返回 true（FR-SRC-19）。
+	// HasAbstract 该源是否提供摘要。默认检索源须返回 true（FR-SRC-19）。
 	HasAbstract() bool
 }
 
@@ -109,7 +124,7 @@ func (b BaseSource) Name() string { return b.name }
 // DefaultEnabled 报告该源是否参与默认检索（BaseSource 默认 true）。
 func (b BaseSource) DefaultEnabled() bool { return b.defaultEnabled }
 
-// HasAbstract 默认 true（检索源必须提供摘要，FR-SRC-19）。
+// HasAbstract 默认 true（默认源提供摘要，FR-SRC-19）。
 // 个别源（如反查源 CrossRef）可覆盖返回 false。
 func (b BaseSource) HasAbstract() bool { return true }
 

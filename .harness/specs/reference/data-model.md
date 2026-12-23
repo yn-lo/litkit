@@ -29,7 +29,11 @@ type Paper struct {
     CiteKey   string   `json:"citeKey,omitempty"` // 3 字母引用标识，入库时分配（FR-LIB-06）
     Title     string   `json:"title"`
     Authors   []Author `json:"authors"`
-    Abstract  string   `json:"abstract"`  // 检索源必须提供；空串 = 无摘要（检索默认过滤）
+    Abstract  string   `json:"abstract"`  // 空串表示无摘要，检索默认过滤
+    AbstractSource string `json:"abstractSource,omitempty"` // 上游源名或 original/manual/ai
+    AuthorsSource string `json:"authorsSource,omitempty"`
+    YearSource string `json:"yearSource,omitempty"`
+    PublishedDOI string `json:"publishedDoi,omitempty"` // 预印本关联的正式版 DOI
     Year      int      `json:"year"`      // 0 表示未知
     Venue     string   `json:"venue"`
     DOI       string   `json:"doi"`

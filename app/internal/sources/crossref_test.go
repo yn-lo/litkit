@@ -145,3 +145,10 @@ func TestCrossrefSource_Search_HTTPError(t *testing.T) {
 		t.Fatalf("502 应返回含 HTTP 错误，got %v", err)
 	}
 }
+
+func TestReviewPreprintRelation(t *testing.T) {
+	p, _, err := ParseCrossrefWork([]byte(`{"message":{"DOI":"10.1/pre","type":"posted-content","relation":{"is-preprint-of":[{"id-type":"doi","id":"10.1/article"}]}}}`))
+	if err != nil || p.DocType != "preprint" || p.PublishedDOI != "10.1/article" {
+		t.Fatalf("missing preprint relation: %+v %v", p, err)
+	}
+}

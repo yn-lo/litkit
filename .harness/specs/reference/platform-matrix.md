@@ -7,16 +7,16 @@ owner: litkit-core
 ---
 
 > 检索：支持 / 可选；摘要：可用 / 无 / 部分
-> 检索源摘要门槛：无摘要能力的源不纳入检索（FR-SRC-19）。
+> 检索源摘要门槛：无摘要能力的源不纳入默认检索（FR-SRC-19）。
 > 与 `litkit sources` 输出保持一致；M2 验收要求与实测一致。
 
-## 一期默认启用（国内可达、稳定、大源，均含摘要）
+## 已注册检索源
 
 | 平台 | 检索 | 摘要 | 说明 |
 |---|:---:|:---:|---|
 | arXiv | 支持 | 可用 | 偶发慢；Atom Feed；限速 1 req/3s |
 | PubMed | 支持 | 可用 | NCBI EUtils XML；无 key 3 req/s |
-| bioRxiv / medRxiv | 支持 | 可用 | REST JSON |
+| bioRxiv / medRxiv | 支持 | 可用 | REST JSON，默认关闭，须 -s 指定 |
 | Semantic Scholar | 支持 | 可用 | 403 自动降级；建议可选 key 提档 |
 | OpenAlex | 支持 | 可用 | 覆盖 CORE / OpenAIRE 等聚合数据 |
 | Crossref | 支持 | 部分 | 中文关键词可命中注册 DOI 的中文学报/期刊（FR-SRC-20）；免 key |
@@ -27,7 +27,7 @@ owner: litkit-core
 | 平台 | 用途 |
 |---|---|
 | CrossRef | DOI / title 元数据反查（FR-REF-02）；另作检索源见上表（FR-SRC-20） |
-| PubMed | PMID 元数据反查（eutils esummary，FR-REF-02） |
+| PubMed | PMID 元数据反查（eutils efetch，FR-REF-02） |
 | arXiv | arXiv ID 元数据反查（Atom API，FR-REF-02） |
 
 ## 二期（可选激活）
@@ -47,9 +47,9 @@ owner: litkit-core
 | HAL | 小众机构仓储，与 Zenodo 重合 |
 | BASE | 需机构 IP，协议老旧 |
 | SSRN / CiteSeerX | 端点不稳定 |
-| dblp | 无摘要，直接不实现 |
+| dblp | 无摘要，当前未注册 |
 | Google Scholar | 国内不可达，需代理 |
-| Sci-Hub | 法律风险；非检索源，仅作全文获取兜底（FR-FETCH-03） |
+| Sci-Hub | 法律风险；非检索源，仅在显式配置后作全文获取兜底（FR-FETCH-03） |
 
 ## 规则
 

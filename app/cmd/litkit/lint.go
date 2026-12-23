@@ -27,7 +27,7 @@ func newLintCmd(cfg *config.Config) *cobra.Command {
 // newLintInitCmd 构造 `litkit lint init [project_dir]`。
 func newLintInitCmd(cfg *config.Config) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "init [project_dir] --type review|empirical|book --lang zh|en",
+		Use:   "init [project_dir] --type review|empirical|qualitative|book|proposal --lang zh|en",
 		Short: "初始化论文类型目录（.litkit/<type>/ 的 manuscript-spec.yaml）",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -55,6 +55,9 @@ func newLintInitCmd(cfg *config.Config) *cobra.Command {
 			}
 
 			// 论文类型目录
+			if _, err := lint.LoadDefaultSpec(paperType, lang); err != nil {
+				return &paramError{msg: err.Error()}
+			}
 			created, err := lint.InitPaperType(dir, paperType, lang, force)
 			if err != nil {
 				return err
@@ -62,7 +65,7 @@ func newLintInitCmd(cfg *config.Config) *cobra.Command {
 
 			// journal 覆盖（只替换 journal 行，保留模板顶部撰写规定注释）
 			if journal != "" {
-				if err := lint.SetSpecJournal(lint.SpecPath(dir, paperType, lang), journal); err != nil {
+				if err := lint.SetSpecField(lint.SpecPath(dir, paperType, lang), "journal", journal); err != nil {
 					return fmt.Errorf("lint init: 写入期刊配置失败: %w", err)
 				}
 			}

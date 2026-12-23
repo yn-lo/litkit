@@ -6,7 +6,7 @@
 //   - 一句多引：同一句含多个 [@citeKey] → 每个 citeKey 各一条 PaperRef，共享 sentence_hash
 //   - 跳过非正文区（代码块、参考文献列表、表格——与 lint verify 的 body 提取一致）
 //
-// 与 manuscript.go 共用 placeholderRe 正则。
+// 与 manuscript.go 共用占位符分组逻辑。
 
 package core
 
@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"litkit/internal/util/textutil"
 )
 
 // CiteSentence 引用句信息。
@@ -57,7 +59,7 @@ func ExtractCiteSentences(body string) []CiteSentence {
 	body = codeBlockRe.ReplaceAllString(body, "")
 	body = skipBlockRe.ReplaceAllString(body, "")
 
-	matches := bodyCiteRe.FindAllStringSubmatchIndex(body, -1)
+	matches := textutil.CitationRE.FindAllStringSubmatchIndex(body, -1)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -66,7 +68,10 @@ func ExtractCiteSentences(body string) []CiteSentence {
 	seen := map[string]bool{} // "citeKey:hash" 去重
 
 	for _, m := range matches {
-		citeKeys := strings.Split(body[m[2]:m[3]], ",")
+		citeKeys := textutil.CiteKeys(body[m[2]:m[3]])
+		if len(citeKeys) == 0 {
+			continue
+		}
 
 		// 向前找句末标点（字节偏移）；无标点时以段落/标题边界兜底，
 		// 避免把文首标题与前面整段正文都算进"引用句"。

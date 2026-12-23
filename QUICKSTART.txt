@@ -44,8 +44,17 @@ litkit 是一个命令行工具，帮你做四件事：
      review        综述
      empirical     实证研究（四段式：方法/结果/讨论）
      qualitative   质性研究
-     book          书籍专著
-     proposal      课题申请书 / 标书
+     book          书籍专著（中文）
+     proposal      课题申请书 / 标书（中文）
+
+   检查与维护项目
+     litkit spec show                 查看生效设置
+     litkit spec validate             检查字段和引用样式
+     litkit spec diff                 与当前模板比较
+     litkit init --refresh --dry-run  仅预览升级
+
+   可按需运行 litkit init --type empirical --lang zh --subtype cohort --study-facts
+   创建队列研究项目和研究事实表。期刊名称仅留档，引用样式在 citation.style 中设置。
 
 
 二、五步上手
@@ -158,7 +167,7 @@ litkit 是一个命令行工具，帮你做四件事：
 
 问：用了 AI 助手写稿，它该看什么说明？
 答：项目里的 .litkit\AGENTS.md 就是给 AI 看的操作地图，
-    写作硬性规定在同目录的 manuscript-spec.yaml 顶部注释里。
+    写作要求见 .litkit\<类型-语言>\manuscript-spec.yaml 的配置字段。
 
 
 六、更多帮助

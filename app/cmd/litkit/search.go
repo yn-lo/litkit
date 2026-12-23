@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -149,7 +150,7 @@ func resolveSearchSources(explicit string, cfg *config.Config, registered, defau
 func newSearchCmd(d *deps) *cobra.Command {
 	cfg, reg := d.cfg, d.registry
 	cmd := &cobra.Command{
-		Use:   "search <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since YEAR] [-y year] [--keep-no-abstract] [--exclude TERM,...] [--no-store] [--full]",
+		Use:   "search <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since YEAR] [-y year] [--keep-no-abstract | --allow-no-abstract] [--exclude TERM,...] [--record PATH] [--no-store] [--full]",
 		Short: "跨源并发检索文献",
 		Long: `跨源并发检索文献，默认输出精简视图（citeKey/title/firstAuthor/year/abstract），
 面向 AI agent 调用（FR-IFACE-04）。结果按 DOI→title→id 三级去重，年份倒序。
@@ -181,6 +182,14 @@ timeout）在 .env 设 LITKIT_PROXY_URL（如 http://127.0.0.1:7890）使全部�
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			query := args[0]
+			record, _ := cmd.Flags().GetString("record")
+			if record != "" {
+				if _, err := os.Lstat(record); err == nil {
+					return &paramError{msg: "search: --record 文件已存在"}
+				} else if !os.IsNotExist(err) {
+					return err
+				}
+			}
 			sourcesFlag, _ := cmd.Flags().GetString("sources")
 			maxResults, _ := cmd.Flags().GetInt("max-results")
 			year, _ := cmd.Flags().GetInt("year")
@@ -188,6 +197,7 @@ timeout）在 .env 设 LITKIT_PROXY_URL（如 http://127.0.0.1:7890）使全部�
 			sinceFlag, _ := cmd.Flags().GetInt("since")
 			years, _ := cmd.Flags().GetInt("years")
 			keepNoAbstract, _ := cmd.Flags().GetBool("keep-no-abstract")
+			allow, _ := cmd.Flags().GetBool("allow-no-abstract")
 			excludeFlag, _ := cmd.Flags().GetString("exclude")
 			noStore, _ := cmd.Flags().GetBool("no-store")
 			full, _ := cmd.Flags().GetBool("full")
@@ -205,30 +215,18 @@ timeout）在 .env 设 LITKIT_PROXY_URL（如 http://127.0.0.1:7890）使全部�
 			}
 
 			opts := core.SearchOptions{
-				MaxResults:     maxResults,
-				Year:           year,
-				Since:          computeSince(sinceFlag, years),
-				Mode:           mode,
-				KeepNoAbstract: keepNoAbstract,
-				Exclude:        config.SplitList(excludeFlag),
-				NoStore:        noStore,
+				MaxResults:      maxResults,
+				Year:            year,
+				Since:           computeSince(sinceFlag, years),
+				Mode:            mode,
+				KeepNoAbstract:  keepNoAbstract,
+				AllowNoAbstract: allow,
+				Exclude:         config.SplitList(excludeFlag),
+				NoStore:         noStore,
 			}
-			names, warns := resolveSearchSources(sourcesFlag, cfg, reg.Names(), reg.DefaultNames())
-			for _, w := range warns {
-				fmt.Fprintf(os.Stderr, "litkit: %s\n", w)
-			}
-			// 显式 -s 的未知源直接报错（env 中的未知源已在上一步过滤并告警）；
-			// 源名统一小写，与 registry 键一致（-s PubMed 应等价于 -s pubmed）。
-			normalized := make([]string, 0, len(names))
-			for _, name := range names {
-				n := strings.ToLower(strings.TrimSpace(name))
-				if _, ok := reg.Get(n); !ok {
-					return &paramError{msg: fmt.Sprintf("search: 未知源 %q（可用源见 litkit sources）", name)}
-				}
-				normalized = append(normalized, n)
-			}
-			if len(normalized) == 0 {
-				return fmt.Errorf("search: 无可检索源（检查 LITKIT_SEARCH_SOURCES / LITKIT_SEARCH_EXCLUDE_SOURCES，可用源见 litkit sources）")
+			normalized, err := selectedSourceNames(d, sourcesFlag, keepNoAbstract || allow)
+			if err != nil {
+				return err
 			}
 			opts.Sources = normalized
 
@@ -249,6 +247,14 @@ timeout）在 .env 设 LITKIT_PROXY_URL（如 http://127.0.0.1:7890）使全部�
 				fmt.Fprintln(os.Stderr, "litkit: --no-store 探索模式：结果未入库，citeKey 为空")
 			}
 
+			if record != "" {
+				if opts.MaxResults == 0 {
+					opts.MaxResults = cfg.DefaultMaxResults
+				}
+				if err := writeSearchRecord(record, query, opts, res); err != nil {
+					return fmt.Errorf("search: 记录检索失败: %w", err)
+				}
+			}
 			if full {
 				if perr := printJSON(searchOutputFull{
 					Total:              res.Total,
@@ -285,8 +291,11 @@ timeout）在 .env 设 LITKIT_PROXY_URL（如 http://127.0.0.1:7890）使全部�
 	cmd.Flags().String("mode", cfg.SearchMode, "检索等级：tiab（题目+摘要+关键词）| full（全文）")
 	cmd.Flags().Int("years", cfg.RecentYears, "最近 N 年（0=不限）")
 	cmd.Flags().Int("since", 0, "显式起始年份（优先于 --years）")
-	cmd.Flags().IntP("year", "y", 0, "精确年份过滤（源支持时）")
-	cmd.Flags().Bool("keep-no-abstract", false, "保留无摘要论文（默认过滤，FR-SEARCH-03）")
+	cmd.Flags().IntP("year", "y", 0, "按著录年份精确过滤（优先于 --since 和 --years）")
+	cmd.Flags().String("record", "", "另存检索时间、条件、来源和结果为 JSON（不覆盖已有文件）")
+	cmd.Flags().Bool("keep-no-abstract", false, "仅展示无摘要论文，不将这些条目入库")
+	cmd.Flags().Bool("allow-no-abstract", false, "保留并允许无摘要论文入库（--no-store 仍优先）")
+	cmd.MarkFlagsMutuallyExclusive("keep-no-abstract", "allow-no-abstract")
 	cmd.Flags().String("exclude", "", "逗号分隔排除词：标题或摘要命中任一排除词即剔除（本地召回后筛查，先排除后入库）")
 	cmd.Flags().Bool("no-store", false, "只检索不入库（探索模式：不分配 citeKey；无需 LITKIT_WORK_DIR）")
 	cmd.Flags().Bool("full", false, "输出完整元数据（默认精简视图，FR-IFACE-04）")
@@ -326,4 +335,51 @@ func validateSearchParams(query string, maxResults, years, sinceFlag, year int, 
 		return &paramError{msg: fmt.Sprintf("search: 无效 --mode %q（支持 tiab|full）", mode)}
 	}
 	return nil
+}
+
+// writeSearchRecord 只记录失败源名，避免将含 URL 或凭据的网络错误写入可分享的记录。
+func writeSearchRecord(path, query string, opts core.SearchOptions, res *model.SearchResult) error {
+	var failed []string
+	for _, e := range res.Errors {
+		failed = append(failed, e.Source)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, initFilePerm)
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(f).Encode(map[string]any{
+		"time": time.Now().UTC(), "query": query, "options": opts, "failedSources": failed, "total": res.Total, "filteredNoAbstract": res.FilteredNoAbstract, "papers": res.Papers,
+	})
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
+}
+
+func selectedSourceNames(d *deps, sourcesFlag string, keep bool) ([]string, error) {
+	reg, cfg := d.registry, d.cfg
+	names, warns := resolveSearchSources(sourcesFlag, cfg, reg.Names(), reg.DefaultNames())
+	for _, w := range warns {
+		fmt.Fprintf(os.Stderr, "litkit: %s\n", w)
+	}
+	// 显式 -s 的未知源直接报错（env 中的未知源已在上一步过滤并告警）；
+	// 源名统一小写，与 registry 键一致（-s PubMed 应等价于 -s pubmed）。
+	normalized := make([]string, 0, len(names))
+	for _, name := range names {
+		n := strings.ToLower(strings.TrimSpace(name))
+		src, ok := reg.Get(n)
+		if !ok {
+			return nil, &paramError{msg: fmt.Sprintf("search: 未知源 %q（可用源见 litkit sources）", name)}
+		}
+		if src.HasAbstract() || keep {
+			normalized = append(normalized, n)
+		}
+	}
+	if len(normalized) == 0 {
+		return nil, fmt.Errorf("search: 无可检索源（无摘要源需 --keep-no-abstract 或 --allow-no-abstract，检查 LITKIT_SEARCH_SOURCES / LITKIT_SEARCH_EXCLUDE_SOURCES，可用源见 litkit sources）")
+	}
+	return normalized, nil
 }

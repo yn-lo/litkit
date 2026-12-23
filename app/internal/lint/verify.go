@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"litkit/internal/storage"
+	"litkit/internal/util/textutil"
 )
 
 // verify 报告的 exitHint 取值（JSON 契约，多处复用）。
@@ -29,13 +30,14 @@ type Options struct {
 
 // Report 多文件验证汇总。
 type Report struct {
-	Files           []FileReport             `json:"files"`
-	Passed          bool                     `json:"passed"`
-	ExitHint        string                   `json:"exitHint"` // "pass" / "fix_and_rerun" / "manual_review"
-	ManualChecklist []string                 `json:"manualChecklist,omitempty"`
-	CitationRefs    *CitationRelevanceReport `json:"citationRefs,omitempty"` // 引用评分报告（可选）
-	Recency         *RecencySummary          `json:"recency,omitempty"`      // 引用时效分档统计（R5.8）
-	Retractions     *RetractionSummary       `json:"retractions,omitempty"`  // 撤稿检查状态（R5.7）
+	Files              []FileReport             `json:"files"`
+	Passed             bool                     `json:"passed"`
+	ExitHint           string                   `json:"exitHint"` // "pass" / "fix_and_rerun" / "manual_review"
+	ManualChecklist    []string                 `json:"manualChecklist,omitempty"`
+	CitationRefs       *CitationRelevanceReport `json:"citationRefs,omitempty"`       // 引用评分报告（可选）
+	Recency            *RecencySummary          `json:"recency,omitempty"`            // 引用时效分档统计（R5.8）
+	PendingIdentifiers int                      `json:"pendingIdentifiers,omitempty"` // 需 manuscript 反查的唯一占位符数
+	Retractions        *RetractionSummary       `json:"retractions,omitempty"`        // 撤稿检查状态（R5.7）
 	// FixHint 存在可自动修正的违规时的下一步动作建议（如 "litkit fix chapter1.md"）。
 	// 避免 AI 看到 R3.1/R3.2 类违规就逐行手改标点。
 	FixHint string `json:"fixHint,omitempty"`
@@ -59,9 +61,14 @@ type RecencySummary struct {
 
 // CitationRelevanceReport 引用相关性评分汇总。
 type CitationRelevanceReport struct {
-	Enabled bool                    `json:"enabled"` // 是否启用 LLM 评分
-	Models  []string                `json:"models,omitempty"`
-	Results []CitationRelevanceItem `json:"results,omitempty"`
+	Total       int                     `json:"total"` // 引用句与 citeKey 对数
+	Scored      int                     `json:"scored"`
+	Skipped     int                     `json:"skipped"`
+	Unconfirmed int                     `json:"unconfirmed"`
+	SkippedAI   int                     `json:"skippedAI,omitempty"`
+	Enabled     bool                    `json:"enabled"` // 是否启用 LLM 评分
+	Models      []string                `json:"models,omitempty"`
+	Results     []CitationRelevanceItem `json:"results,omitempty"`
 }
 
 // ModelFailure 单模型评分失败明细（定位解析/网络问题用）。
@@ -72,17 +79,19 @@ type ModelFailure struct {
 
 // CitationRelevanceItem 单条引用的相关性评分结果。
 type CitationRelevanceItem struct {
-	File         string         `json:"file"`
-	Line         int            `json:"line"`
-	CiteKey      string         `json:"citeKey"`
-	Sentence     string         `json:"sentence"`
-	MeanScore    float64        `json:"meanScore"`
-	Consensus    float64        `json:"consensus"`
-	Cached       bool           `json:"cached"`
-	LowScore     bool           `json:"lowScore"`         // meanScore < 0.3（无成功模型时不置位）
-	LowConsensus bool           `json:"lowConsensus"`     // consensus < 0.5（无成功模型时不置位）
-	ScoredModels int            `json:"scoredModels"`     // 成功出分的模型数（0=全部失败）
-	Failed       []ModelFailure `json:"failed,omitempty"` // 失败模型及原因（全部失败时该条仍保留在 results 中）
+	Insufficient   bool           `json:"insufficient,omitempty"`
+	AbstractSource string         `json:"abstractSource,omitempty"`
+	File           string         `json:"file"`
+	Line           int            `json:"line"`
+	CiteKey        string         `json:"citeKey"`
+	Sentence       string         `json:"sentence"`
+	MeanScore      float64        `json:"meanScore"`
+	Consensus      float64        `json:"consensus"`
+	Cached         bool           `json:"cached"`
+	LowScore       bool           `json:"lowScore"`         // meanScore < 0.3（无成功模型时不置位）
+	LowConsensus   bool           `json:"lowConsensus"`     // consensus < 0.5（无成功模型时不置位）
+	ScoredModels   int            `json:"scoredModels"`     // 成功出分的模型数（0=全部失败）
+	Failed         []ModelFailure `json:"failed,omitempty"` // 失败模型及原因（全部失败时该条仍保留在 results 中）
 	// UnverifiedNumbers 引用句中出现但摘要中找不到的数字（Layer 0 确定性检查，
 	// 零网络零成本；仅作证据提示，不等于幻觉结论）。
 	UnverifiedNumbers []string `json:"unverifiedNumbers,omitempty"`
@@ -153,18 +162,55 @@ func ruleEnabled(rule Rule, opts Options) bool {
 // Run 对单个 Source 执行验证（纯函数，无 IO）。
 func Run(src *Source, spec *ManuscriptSpec, opts Options) FileReport {
 	rep := FileReport{Path: src.Path, Violations: []Violation{}}
+	opts.Skip = append(opts.Skip, spec.DisabledRules()...)
 	checkSrc := *src
 	checkSrc.Body = markdownTextForCheck(src.Body)
 	for _, rule := range AllRules() {
 		if rule.Check == nil || !ruleEnabled(rule, opts) {
 			continue
 		}
-		for _, v := range rule.Check(&checkSrc, spec) {
+		hits := rule.Check(&checkSrc, spec)
+		if rule.ID == "R1.5" && spec.needsAbstract(opts.Mode) && !hasAbstractHeading(checkSrc.Body) {
+			hits = append(hits, Violation{RuleID: rule.ID, Line: 1, Problem: "缺少摘要", Suggestion: "按 abstract 配置补写摘要节"})
+		}
+		for _, v := range hits {
+			v.applyLevel(spec, rule.Method)
 			v.Fixable = rule.Fix != nil
 			rep.Violations = append(rep.Violations, v)
 		}
 	}
 	return rep
+}
+
+func (s *ManuscriptSpec) needsAbstract(mode Mode) bool {
+	if mode == ModeFinal {
+		return s.Abstract.Final == "required"
+	}
+	return mode == ModeDraft && s.Abstract.Draft == "required"
+}
+
+func hasAbstractHeading(body []string) bool {
+	for _, ln := range body {
+		if t := strings.TrimSpace(ln); isHeading(t) {
+			_, _, title := headingLevel(t)
+			if isAbstractHeading(title) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (v *Violation) applyLevel(spec *ManuscriptSpec, method Method) {
+	if override := spec.RuleLevels[v.RuleID]; override != "" {
+		v.Level = override
+	}
+	if v.Level == "" {
+		v.Level = LevelError
+		if method == MethodS {
+			v.Level = LevelWarning
+		}
+	}
 }
 
 // RunFiles 对多个文件路径执行验证。
@@ -174,37 +220,14 @@ func RunFiles(paths []string, spec *ManuscriptSpec, opts Options) (Report, error
 		opts.PaperType = spec.PaperType
 	}
 	report := Report{Files: []FileReport{}}
-	method := map[string]Method{}
-	for _, r := range AllRules() {
-		method[r.ID] = r.Method
-	}
-	hasA, hasS := false, false
 	for _, p := range paths {
 		src, err := parseSourceWithSpec(p, spec)
 		if err != nil {
 			return report, err
 		}
-		fr := Run(src, spec, opts)
-		for _, v := range fr.Violations {
-			switch method[v.RuleID] {
-			case MethodA:
-				hasA = true
-			case MethodS:
-				hasS = true
-			}
-		}
-		report.Files = append(report.Files, fr)
+		report.Files = append(report.Files, Run(src, spec, opts))
 	}
-	switch {
-	case hasA:
-		report.ExitHint = exitFixAndRerun
-	case hasS:
-		report.ExitHint = exitManualReview
-	default:
-		report.ExitHint = exitPass
-	}
-	report.Passed = report.ExitHint == exitPass
-	setFixHint(&report, spec)
+	finishReport(&report, spec)
 	// M 类规则（无法自动判定）固定输出人工核对提示。
 	report.ManualChecklist = []string{
 		"数据一致性：核对正文数据与表格/图片是否一致",
@@ -240,38 +263,6 @@ func setFixHint(report *Report, spec *ManuscriptSpec) {
 	report.FixHint = fmt.Sprintf("%d 处可自动修正，先运行：litkit fix%s %s", total, flags, strings.Join(paths, " "))
 }
 
-// citeKeyPrefixes 与手稿反查前缀一致：这些 token 不是 citeKey（由 manuscript 阶段解析）。
-var citeKeyPrefixes = []string{"doi:", "pmid:", "arxiv:", "title:"}
-
-// splitCiteKeys 拆分 [@a,b] 内的裸 citeKey。
-// 整括号以反查前缀开头时整体跳过（identifier 内可含逗号，与 manuscript 口径一致）；
-// 其余按逗号拆分，逐项跳过带前缀 token。
-func splitCiteKeys(inner string) []string {
-	inner = strings.TrimSpace(inner)
-	if hasCiteKeyPrefix(inner) {
-		return nil
-	}
-	var out []string
-	for _, part := range strings.Split(inner, ",") {
-		k := strings.TrimSpace(part)
-		if k == "" || hasCiteKeyPrefix(k) {
-			continue
-		}
-		out = append(out, k)
-	}
-	return out
-}
-
-func hasCiteKeyPrefix(s string) bool {
-	lower := strings.ToLower(s)
-	for _, p := range citeKeyPrefixes {
-		if strings.HasPrefix(lower, p) {
-			return true
-		}
-	}
-	return false
-}
-
 // CheckCiteKeys 校验文件正文中 [@citeKey] 是否存在于本地文献库（引用防伪，R5.6）。
 //
 // 纯函数 lint.Run 无 IO；此校验在注册表声明筛选元数据，由 RunFilesWithStore 执行。
@@ -286,7 +277,7 @@ func CheckCiteKeys(src *Source, store *storage.Store) []Violation {
 		lineNo := src.bodyIdx[i]
 		for _, m := range citeRe.FindAllStringSubmatch(ln, -1) {
 			inner := strings.TrimSuffix(strings.TrimPrefix(m[0], "[@"), "]")
-			for _, key := range splitCiteKeys(inner) {
+			for _, key := range textutil.CiteKeys(inner) {
 				dedupKey := strings.ToLower(key)
 				if checked[dedupKey] {
 					continue
@@ -338,39 +329,43 @@ func RunFilesWithStoreContext(ctx context.Context, paths []string, spec *Manuscr
 	if err != nil {
 		return report, err
 	}
-	method := map[string]Method{}
-	for _, r := range AllRules() {
-		method[r.ID] = r.Method
-	}
+	opts.Skip = append(opts.Skip, spec.DisabledRules()...)
 	// R5.6/R5.7/R5.8/R5.9（跨文件聚合，须拿到全部源码再统一查库）
-	retractionUnknown := false
 	if store != nil {
 		srcs, err := loadSourcesForChecks(report.Files, spec)
 		if err != nil {
 			return report, err
 		}
-		for i, src := range srcs {
-			if extraCheckEnabled(ruleCiteExists, opts) {
-				report.Files[i].Violations = append(report.Files[i].Violations, CheckCiteKeys(src, store)...)
-			}
-		}
-		if err := runStoreChecks(ctx, &report, srcs, store, spec, opts, resolver); err != nil {
+		if err := verifyReferences(ctx, &report, srcs, store, spec, opts, resolver); err != nil {
 			return report, err
 		}
-		retractionUnknown = report.Retractions != nil && report.Retractions.Unknown > 0
 	}
-	hasA, hasS := recomputeExitHint(method, report)
-	switch {
-	case hasA:
-		report.ExitHint = exitFixAndRerun
-	case hasS || retractionUnknown:
+	finishReport(&report, spec)
+	return report, nil
+}
+
+func finishReport(report *Report, spec *ManuscriptSpec) {
+	methods := map[string]Method{}
+	for _, rule := range AllRules() {
+		methods[rule.ID] = rule.Method
+	}
+	report.ExitHint = exitPass
+	if report.PendingIdentifiers > 0 || (report.Retractions != nil && report.Retractions.Unknown > 0) {
 		report.ExitHint = exitManualReview
-	default:
-		report.ExitHint = exitPass
+	}
+	for _, file := range report.Files {
+		for i := range file.Violations {
+			v := &file.Violations[i]
+			v.applyLevel(spec, methods[v.RuleID])
+			if v.Level == LevelError {
+				report.ExitHint = exitFixAndRerun
+			} else if report.ExitHint == exitPass {
+				report.ExitHint = exitManualReview
+			}
+		}
 	}
 	report.Passed = report.ExitHint == exitPass
-	setFixHint(&report, spec)
-	return report, nil
+	setFixHint(report, spec)
 }
 
 func loadSourcesForChecks(files []FileReport, spec *ManuscriptSpec) ([]*Source, error) {
@@ -426,17 +421,35 @@ func extraCheckEnabled(ruleID string, opts Options) bool {
 	return false
 }
 
-// recomputeExitHint 遍历报告违规，按方法分类重算 A/S 命中。
-func recomputeExitHint(method map[string]Method, report Report) (hasA, hasS bool) {
-	for i := range report.Files {
-		for _, v := range report.Files[i].Violations {
-			switch method[v.RuleID] {
-			case MethodA:
-				hasA = true
-			case MethodS:
-				hasS = true
+func verifyReferences(ctx context.Context, report *Report, srcs []*Source, store *storage.Store, spec *ManuscriptSpec, opts Options, resolver RetractionResolver) error {
+	checkKeys := extraCheckEnabled(ruleCiteExists, opts)
+	checkPending := checkKeys || extraCheckEnabled(ruleRetracted, opts) || extraCheckEnabled(ruleCurrency, opts) || extraCheckEnabled(ruleSelfCite, opts)
+	pending := map[string]bool{}
+	for i, src := range srcs {
+		if checkPending {
+			for _, ln := range src.Body {
+				for _, m := range citeRe.FindAllStringSubmatch(ln, -1) {
+					for _, token := range textutil.CitationTokens(m[1]) {
+						if typ, id, ok := textutil.Identifier(token); ok {
+							pending[typ+":"+id] = true
+						}
+					}
+				}
 			}
 		}
+		if checkKeys {
+			report.Files[i].Violations = append(report.Files[i].Violations, CheckCiteKeys(src, store)...)
+		}
 	}
-	return
+	if err := runStoreChecks(ctx, report, srcs, store, spec, opts, resolver); err != nil {
+		return err
+	}
+	report.PendingIdentifiers = len(pending)
+	if len(pending) > 0 {
+		report.ManualChecklist = append(report.ManualChecklist, fmt.Sprintf("%d 个反查标识符尚未核验，请用 manuscript 解析并换成库内 citeKey 后重验", len(pending)))
+		if report.Retractions != nil {
+			report.Retractions.Skipped += len(pending)
+		}
+	}
+	return nil
 }

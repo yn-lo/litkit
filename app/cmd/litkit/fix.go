@@ -54,7 +54,7 @@ func newFixCmd(cfg *config.Config) *cobra.Command {
 				return err
 			}
 			// spec 级 skip_rules 与 verify 保持一致：永久跳过，等效每次携带 --skip
-			skip := append(splitCSV(skipFlag), spec.SkipRules...)
+			skip := append(splitCSV(skipFlag), spec.DisabledRules()...)
 			rules := filterFixRules(lint.FixableRules(), splitCSV(ruleFlag), skip, spec)
 			files := map[string]lint.FixReport{}
 			for _, p := range args {
@@ -89,11 +89,7 @@ func newFixCmd(cfg *config.Config) *cobra.Command {
 			}{Files: files})
 		},
 	}
-	langDefault := ""
-	if cfg != nil && cfg.Lang != "" {
-		langDefault = cfg.Lang
-	}
-	cmd.Flags().String("lang", langDefault, "写作语言 zh|en（默认 LITKIT_LANG；未配置时自动检测）")
+	cmd.Flags().String("lang", configuredLang(cfg), "写作语言 zh|en（默认 LITKIT_LANG；未配置时自动检测）")
 	cmd.Flags().String("type", "", fmt.Sprintf("论文类型 %s（空=从已有 spec 自动检测）", lint.PaperTypesLabel()))
 	cmd.Flags().String("rule", "", "仅修正指定规则（逗号分隔，如 R3.1,R3.2）")
 	cmd.Flags().String("skip", "", "跳过指定规则（逗号分隔）")

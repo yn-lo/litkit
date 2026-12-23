@@ -147,7 +147,7 @@ func StaleReasons(dir string) ([]string, error) {
 }
 
 // SyncManifest 以当前项目文件建立初始基线（init 完成后调用）。
-// force=false 时保留已跟踪且未被改动的条目，避免覆盖用户修改判定；force=true 重建基线。
+// 普通 init 保留原基线，新增类型时不能把其他文件的用户改动登记成模板。
 func SyncManifest(dir, litkitVersion string, force bool) error {
 	old, err := LoadManifest(dir)
 	if err != nil {
@@ -167,7 +167,7 @@ func SyncManifest(dir, litkitVersion string, force bool) error {
 			continue
 		}
 		if !force && old != nil {
-			if oe, ok := old.Files[e.Rel]; ok && oe.Project == projHash {
+			if oe, ok := old.Files[e.Rel]; ok {
 				m.Files[e.Rel] = oe
 				continue
 			}
@@ -176,14 +176,14 @@ func SyncManifest(dir, litkitVersion string, force bool) error {
 		if err != nil {
 			return err
 		}
-		m.Files[e.Rel] = ManifestEntry{Template: tmplHash, Project: projHash}
+		m.Files[e.Rel] = ManifestEntry{Template: tmplHash, Project: projHash, Custom: projHash != tmplHash}
 	}
 	return writeManifest(dir, m)
 }
 
 // RefreshTemplates 按清单刷新受管模板：
 // 未改动文件直接更新；用户改过的文件默认跳过并标记 Custom（不再反复提示），--force 时覆盖。
-func RefreshTemplates(dir, litkitVersion string, force bool) (RefreshResult, error) {
+func RefreshTemplates(dir, litkitVersion string, force, dryRun bool) (RefreshResult, error) {
 	res := RefreshResult{Updated: []string{}, Skipped: []string{}}
 	old, err := LoadManifest(dir)
 	if err != nil {
@@ -209,12 +209,14 @@ func RefreshTemplates(dir, litkitVersion string, force bool) (RefreshResult, err
 			return res, err
 		}
 		oe, tracked := old.Files[e.Rel]
-		edited := exists && (!tracked || oe.Custom || oe.Project == "" || projHash != oe.Project)
+		edited := exists && (!tracked || oe.Custom || oe.Project != oe.Template || projHash != oe.Project)
 		switch {
 		case !exists || force || !edited:
 			if !exists || projHash != curTmpl {
-				if err := writeProjectTemplate(p, data); err != nil {
-					return res, err
+				if !dryRun {
+					if err := writeProjectTemplate(p, data); err != nil {
+						return res, err
+					}
 				}
 				res.Updated = append(res.Updated, e.Rel)
 			}
@@ -226,6 +228,9 @@ func RefreshTemplates(dir, litkitVersion string, force bool) (RefreshResult, err
 	}
 	sort.Strings(res.Updated)
 	sort.Strings(res.Skipped)
+	if dryRun {
+		return res, nil
+	}
 	if err := writeManifest(dir, m); err != nil {
 		return res, err
 	}

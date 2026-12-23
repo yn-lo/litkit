@@ -35,7 +35,7 @@ func newExportCmd(d *deps) *cobra.Command {
   --keys K1,K2         直接从本地文献库按 citeKey 取（免中间文件）
   --all                导出本地文献库全部条目
 
-text 格式由 CSL 引擎渲染（默认 APA），bibtex/ris 为结构化导出。`,
+text 格式由 CSL 引擎渲染（默认取项目 citation.style，无项目时 APA），bibtex/ris 为结构化导出。`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			format, _ := cmd.Flags().GetString("format")
@@ -60,8 +60,7 @@ text 格式由 CSL 引擎渲染（默认 APA），bibtex/ris 为结构化导出�
 			case "ris":
 				content = core.RISFromPapers(papers)
 			case "text":
-				// text 需要引用样式；缺省回落 APA（api.md：-s 可选）
-				style, err := core.ResolveStyle("en", styleFlag, userStylesDir(cfg))
+				_, style, err := projectStyle(cmd, cfg, styleFlag)
 				if err != nil {
 					return &paramError{msg: err.Error()}
 				}
@@ -73,6 +72,8 @@ text 格式由 CSL 引擎渲染（默认 APA），bibtex/ris 为结构化导出�
 			return printJSON(exportOutput{Format: format, Count: len(papers), Content: content})
 		},
 	}
+	cmd.Flags().String("type", "", "选择文本导出的项目论文类型")
+	cmd.Flags().String("lang", configuredLang(cfg), "选择文本导出的项目语言")
 	cmd.Flags().StringP("format", "f", "bibtex", "导出格式 bibtex|ris|text")
 	cmd.Flags().StringP("style", "s", "", "引用样式（text 格式用）：gb7714-2025|apa|ieee 或 .csl 路径")
 	cmd.Flags().String("keys", "", "从本地文献库按 citeKey 导出（逗号分隔）")

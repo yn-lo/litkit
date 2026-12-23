@@ -27,7 +27,7 @@ owner: litkit-core
 ### 不包含
 - 二期源（Zenodo、IEEE/ACM）本期不实现
 - 移除源（CORE、OpenAIRE、Europe PMC/PMC、HAL、BASE、SSRN/CiteSeerX、dblp）不实现
-- 无摘要源直接不实现（FR-SRC-19）；CrossRef/DOAJ 已是正式检索源（FR-SRC-20/21），CrossRef 同时承担元数据反查
+- 无摘要源默认不参与（FR-SRC-19）；CrossRef/DOAJ 已是正式检索源（FR-SRC-20/21），CrossRef 同时承担元数据反查
 - 远程语义重排（`search --mode semantic`）：不实现（全库均不引入 embedding，见 PRD 非目标）
 - Google Scholar 不实现；Sci-Hub 不作为检索源（仅作全文获取兜底，见 feature-references）
 - 检索流程不做 PDF 下载与全文抽取（全文获取由 `litkit fetch` 单独提供）
@@ -54,14 +54,14 @@ SQLite 文献库：upsert/去重/引用标记；schema 以 `.sql` 文件管理�
 ## 关键规则/约束
 
 - 所有源必须实现 `PaperSource` 接口，禁止绕过注册表（C7）
-- 检索源必须提供摘要（`HasAbstract()`=true），无摘要源不纳入检索（FR-SRC-19）
+- 无摘要源需指定源名并显式选择保留无摘要记录（FR-SRC-19）
 - 单源失败归入 errors，不中断整体（FR-SEARCH-01）
 - 去重优先级：内存层 DOI（非空）> Title（归一化）> ID；入库层 dedup_key 为 DOI > title+第一作者签名 > paper_id（FR-CACHE-02）
 - 每源限速器取合规限速保守值（arXiv ≥3s/次）
 - 多词检索按词项 AND 拆词（不把整串当短语）；已含引号/布尔语法原样下发（`searchTerms` / `hasQuerySyntax`）
 - 无摘要过滤下推到支持的服务端（PubMed `hasabstract` / OpenAlex `has_abstract:true` / Crossref `has-abstract:true`），避免先截断后过滤整流为空；被剔除条数经 `filteredNoAbstract` 输出
 - `biorxiv` / `medrxiv` 无关键词检索端点，`DefaultEnabled()=false`：默认不参与检索（避免假 0 命中与退出码 3 噪声），未命中返回空而非 error
-- 检索结果必须含摘要：无摘要论文默认过滤（`--keep-no-abstract` 显式保留）（FR-SEARCH-03）
+- 无摘要论文默认过滤（`--keep-no-abstract` 显式保留）（FR-SEARCH-03）
 - 默认自动入库；`--no-store` 显式关闭入库（探索模式，返回的 citeKey 为空）
 - 新增源不修改核心层（FR-SRC-18）
 
@@ -72,7 +72,7 @@ SQLite 文献库：upsert/去重/引用标记；schema 以 `.sql` 文件管理�
 - [ ] 去重测试：同文跨源合并为一条
 - [ ] 单源失败隔离测试：一个源挂掉不影响其他
 - [ ] 无摘要过滤测试：无摘要论文默认不出现；`--keep-no-abstract` 时保留（FR-SEARCH-03）
-- [ ] 入库测试：检索结果 upsert 进本地库并回填 cite_key；无摘要不入库（FR-LIB-01/06）
+- [ ] 入库测试：检索结果 upsert 进本地库并回填 cite_key；无摘要默认不入库，`--allow-no-abstract` 可放宽（FR-LIB-01/06）
 - [ ] 排序测试：结果按年份倒序；year=0 排末尾（FR-SEARCH-10）
 - [ ] PaperSummary 测试：默认输出 5 字段；firstAuthor 为 "Family Given"；`--full` 输出完整字段（FR-IFACE-02）
 - [ ] 检索等级测试：arXiv `ti:`+`abs:`、PubMed `[Title/Abstract]`+`[Keyword]`；`--mode full` 回退全文（FR-SEARCH-12）

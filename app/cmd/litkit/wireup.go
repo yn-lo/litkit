@@ -12,10 +12,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"litkit/internal/config"
 	"litkit/internal/core"
+	"litkit/internal/lint"
 	"litkit/internal/sources"
 	"litkit/internal/storage"
 	"litkit/internal/util/httpclient"
@@ -131,11 +133,36 @@ func requireWorkDir(cfg *config.Config) error {
 	return nil
 }
 
-// defaultLang 返回命令 --lang 的默认值（LITKIT_LANG；为空时回落 zh）。
-// config.normalize 已保证 Load 后的值合法；手动构造的零值 Config 也可安全使用。
-func defaultLang(cfg *config.Config) string {
-	if cfg != nil && cfg.Lang != "" {
+// configuredLang 保留“未指定”，供 verify、fix 按类型选择项目规范。
+func configuredLang(cfg *config.Config) string {
+	if cfg != nil && !cfg.LangDefaulted {
 		return cfg.Lang
+	}
+	return ""
+}
+
+// defaultLang 用于无需选择论文类型的命令，多种语言共存时回落默认值。
+func defaultLang(cfg *config.Config) string {
+	if lang := configuredLang(cfg); lang != "" {
+		return lang
+	}
+	if cfg == nil || cfg.WorkDir == "" {
+		return config.DefaultLang
+	}
+	types, _ := lint.ListPaperTypes(cfg.WorkDir)
+	var lang string
+	for _, dir := range types {
+		_, lng, _ := strings.Cut(dir, "-")
+		if lng != lint.LangEN && lng != lint.LangZH {
+			continue
+		}
+		if lang != "" && lang != lng {
+			return config.DefaultLang
+		}
+		lang = lng
+	}
+	if lang != "" {
+		return lang
 	}
 	return config.DefaultLang
 }

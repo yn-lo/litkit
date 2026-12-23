@@ -17,6 +17,7 @@ import (
 
 	"litkit/internal/model"
 	"litkit/internal/storage"
+	"litkit/internal/util/textutil"
 )
 
 // RetractionStatus 文献撤稿状态（R5.7）。
@@ -67,7 +68,7 @@ func checkRetractions(ctx context.Context, srcs []*Source, store *storage.Store,
 			lineNo := src.bodyIdx[i]
 			for _, m := range citeRe.FindAllString(ln, -1) {
 				inner := strings.TrimSuffix(strings.TrimPrefix(m, "[@"), "]")
-				for _, key := range splitCiteKeys(inner) {
+				for _, key := range textutil.CiteKeys(inner) {
 					dedupKey := strings.ToLower(key)
 					if checked[dedupKey] {
 						continue
@@ -139,7 +140,7 @@ func checkCitationHealth(srcs []*Source, store *storage.Store, spec *ManuscriptS
 		for i, ln := range src.Body {
 			for _, m := range citeRe.FindAllString(ln, -1) {
 				inner := strings.TrimSuffix(strings.TrimPrefix(m, "[@"), "]")
-				for _, k := range splitCiteKeys(inner) {
+				for _, k := range textutil.CiteKeys(inner) {
 					if _, ok := origin[k]; !ok {
 						origin[k] = citeOrigin{file: fi, line: src.bodyIdx[i]}
 					}

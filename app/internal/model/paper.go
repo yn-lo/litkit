@@ -34,29 +34,46 @@ const (
 // 可选字段用零值（空串 / 0）表示"不可用"，JSON 输出中空串等价于 null 语义。
 // Abstract 空串 = 无摘要（检索默认过滤，A6 假设）。
 type Paper struct {
-	ID          string   `json:"id"`                // 内部稳定唯一 id（hash，ComputeID 生成）
-	CiteKey     string   `json:"citeKey,omitempty"` // 3 字母引用标识，入库时分配（FR-LIB-06）
-	Title       string   `json:"title"`
-	Authors     []Author `json:"authors"`
-	Abstract    string   `json:"abstract"` // 检索源必须提供；空串 = 无摘要
-	Year        int      `json:"year"`     // 0 表示未知
-	Venue       string   `json:"venue"`
-	DOI         string   `json:"doi"`
-	PMID        string   `json:"pmid"`
-	ArXivID     string   `json:"arxivId"`
-	URL         string   `json:"url"`
-	PdfURL      string   `json:"pdfUrl,omitempty"`      // 全文可用的 PDF 直链（fetch 时写入，FR-FETCH-02）
-	Source      string   `json:"source"`                // 来源平台标识
-	DocType     string   `json:"docType"`               // 文献类型：article/preprint/dataset/...（GB/T 7714-2025）
-	Volume      string   `json:"volume,omitempty"`      // 卷（GB/T 7714 卷）
-	Number      string   `json:"number,omitempty"`      // 期（GB/T 7714 期）
-	Pages       string   `json:"pages,omitempty"`       // 页码（如 "123-135" 或 "e1234"）
-	Citations   int      `json:"citations"`             // 源提供时
-	Publisher   string   `json:"publisher,omitempty"`   // 出版社（书籍 [M] 用）
-	City        string   `json:"city,omitempty"`        // 出版地（书籍 [M] 用）
-	Institution string   `json:"institution,omitempty"` // 学位授予机构（学位论文 [D] 用）
-	AccessDate  string   `json:"accessDate,omitempty"`  // 网页访问日期（网页用）
-	Language    string   `json:"language,omitempty"`    // 文献语言（zh-CN/en），CSL 双语样式用
+	AbstractSource string   `json:"abstractSource,omitempty"` // 来源平台，或手动录入的 original/manual/ai
+	AuthorsSource  string   `json:"authorsSource,omitempty"`
+	YearSource     string   `json:"yearSource,omitempty"`
+	PublishedDOI   string   `json:"publishedDoi,omitempty"` // 上游明确关联的正式发表版本
+	ID             string   `json:"id"`                     // 内部稳定唯一 id（hash，ComputeID 生成）
+	CiteKey        string   `json:"citeKey,omitempty"`      // 3 字母引用标识，入库时分配（FR-LIB-06）
+	Title          string   `json:"title"`
+	Authors        []Author `json:"authors"`
+	Abstract       string   `json:"abstract"` // 检索默认要求；空串 = 无摘要
+	Year           int      `json:"year"`     // 0 表示未知
+	Venue          string   `json:"venue"`
+	DOI            string   `json:"doi"`
+	PMID           string   `json:"pmid"`
+	ArXivID        string   `json:"arxivId"`
+	URL            string   `json:"url"`
+	PdfURL         string   `json:"pdfUrl,omitempty"`      // 全文可用的 PDF 直链（fetch 时写入，FR-FETCH-02）
+	Source         string   `json:"source"`                // 来源平台标识
+	DocType        string   `json:"docType"`               // 文献类型：article/preprint/dataset/...（GB/T 7714-2025）
+	Volume         string   `json:"volume,omitempty"`      // 卷（GB/T 7714 卷）
+	Number         string   `json:"number,omitempty"`      // 期（GB/T 7714 期）
+	Pages          string   `json:"pages,omitempty"`       // 页码（如 "123-135" 或 "e1234"）
+	Citations      int      `json:"citations"`             // 源提供时
+	Publisher      string   `json:"publisher,omitempty"`   // 出版社（书籍 [M] 用）
+	City           string   `json:"city,omitempty"`        // 出版地（书籍 [M] 用）
+	Institution    string   `json:"institution,omitempty"` // 学位授予机构（学位论文 [D] 用）
+	AccessDate     string   `json:"accessDate,omitempty"`  // 网页访问日期（网页用）
+	Language       string   `json:"language,omitempty"`    // 文献语言（zh-CN/en），CSL 双语样式用
+}
+
+// SetFieldSources 在跨源合并前记录非空字段的实际来源，不推断历史记录。
+func (p *Paper) SetFieldSources() {
+	if p.HasAbstract() && p.AbstractSource == "" {
+		p.AbstractSource = p.Source
+	}
+	if len(p.Authors) > 0 && p.AuthorsSource == "" {
+		p.AuthorsSource = p.Source
+	}
+	if p.Year > 0 && p.YearSource == "" {
+		p.YearSource = p.Source
+	}
 }
 
 // ComputeID 按可用标识符优先级生成稳定内部 ID（sha256 前缀）。

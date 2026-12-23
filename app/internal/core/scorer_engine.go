@@ -36,6 +36,7 @@ type ModelScore struct {
 
 // ScoreResult 一次引用的多模型交叉评分结果。
 type ScoreResult struct {
+	Insufficient  bool         `json:"insufficient,omitempty"`
 	CiteKey       string       `json:"citeKey"`
 	SentenceHash  string       `json:"sentenceHash"`
 	MeanScore     float64      `json:"meanScore"` // 成功模型平均分
@@ -148,13 +149,6 @@ func (e *ScorerEngine) Score(ctx context.Context, citeKey, sentenceHash, sentenc
 		cached[s.ModelID()] = cachedInfo{score: cs.Score, rationale: cs.Rationale}
 	}
 
-	// 全部缓存命中 → 直接聚合返回
-	if len(uncached) == 0 {
-		result := e.aggregate(citeKey, sentenceHash, cached, nil)
-		result.Cached = true
-		return result, nil
-	}
-
 	// 2. 扇出未命中模型
 	var muResult sync.Mutex
 	perModel := make([]ModelScore, 0, len(uncached))
@@ -203,16 +197,7 @@ func (e *ScorerEngine) Score(ctx context.Context, citeKey, sentenceHash, sentenc
 		}
 	}
 	result := e.aggregate(citeKey, sentenceHash, all, perModel)
-	if result == nil {
-		// 全部模型失败：仍返回带 PerModel 明细的空结果（MeanScore=0），供调用方上报失败原因。
-		// 返回 nil 会让失败条目在报告中静默消失，无法排查（解析失败/限流/超时混在一起）。
-		result = &ScoreResult{
-			CiteKey:       citeKey,
-			SentenceHash:  sentenceHash,
-			PerModel:      perModel,
-			PromptVersion: e.promptVersion,
-		}
-	}
+	result.Cached = len(uncached) == 0
 	return result, nil
 }
 
@@ -223,14 +208,28 @@ func scoringInputHash(sentence, abstract string) string {
 
 // aggregate 从成功模型评分聚合出最终结果。
 func (e *ScorerEngine) aggregate(citeKey, sentenceHash string, scored map[string]cachedInfo, newScores []ModelScore) *ScoreResult {
-	if len(scored) == 0 {
-		return nil
+	// 合并全部评分明细（缓存 + 新评分）
+	// 用 map 去重，缓存评分优先用新评分（如果新评分有同模型）
+	seen := map[string]bool{}
+	var all []ModelScore
+	for _, ms := range newScores {
+		all = append(all, ms)
+		seen[ms.ModelID] = true
 	}
-	// 成功模型数不足 min_models 时不出结论，避免单模型误判为高一致
-	if len(scored) < e.config.MinModels {
-		return nil
+	for id, c := range scored {
+		if !seen[id] {
+			all = append(all, ModelScore{
+				ModelID:   id,
+				Score:     c.score,
+				Rationale: c.rationale,
+			})
+		}
 	}
 
+	// 未达最低成功模型数时保留明细，不给出聚合结论；缓存与实时路径一致。
+	if len(scored) == 0 || len(scored) < e.config.MinModels {
+		return &ScoreResult{CiteKey: citeKey, SentenceHash: sentenceHash, PerModel: all, PromptVersion: e.promptVersion, Insufficient: true}
+	}
 	var total, weightSum float64
 	for id, c := range scored {
 		w := e.weights[id]
@@ -251,24 +250,6 @@ func (e *ScorerEngine) aggregate(citeKey, sentenceHash string, scored map[string
 		}
 	}
 	consensus := 1.0 - math.Min(1.0, maxDev/0.5) //nolint: mnd
-
-	// 合并全部评分明细（缓存 + 新评分）
-	// 用 map 去重，缓存评分优先用新评分（如果新评分有同模型）
-	seen := map[string]bool{}
-	var all []ModelScore
-	for _, ms := range newScores {
-		all = append(all, ms)
-		seen[ms.ModelID] = true
-	}
-	for id, c := range scored {
-		if !seen[id] {
-			all = append(all, ModelScore{
-				ModelID:   id,
-				Score:     c.score,
-				Rationale: c.rationale,
-			})
-		}
-	}
 
 	return &ScoreResult{
 		CiteKey:       citeKey,

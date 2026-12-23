@@ -34,38 +34,53 @@ func (a *ManualAuthor) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ManualPaperInput 手动录入的文献元数据（title/abstract 必填）。
+// ManualPaperInput 手动录入的文献元数据（title 必填，默认要求 abstract）。
 type ManualPaperInput struct {
-	Title       string         `json:"title"`
-	Authors     []ManualAuthor `json:"authors"`
-	Abstract    string         `json:"abstract"`
-	Year        int            `json:"year"`
-	Venue       string         `json:"venue"`
-	DOI         string         `json:"doi"`
-	PMID        string         `json:"pmid"`
-	ArXivID     string         `json:"arxivId"`
-	URL         string         `json:"url"`
-	DocType     string         `json:"docType"`
-	Volume      string         `json:"volume"`
-	Number      string         `json:"number"`
-	Pages       string         `json:"pages"`
-	Publisher   string         `json:"publisher"`
-	City        string         `json:"city"`
-	Institution string         `json:"institution"`
-	AccessDate  string         `json:"accessDate"` // 网页访问日期（GB/T [EB/OL] 用）
+	Title          string         `json:"title"`
+	Authors        []ManualAuthor `json:"authors"`
+	AbstractSource string         `json:"abstractSource"`
+	Abstract       string         `json:"abstract"`
+	Year           int            `json:"year"`
+	Venue          string         `json:"venue"`
+	DOI            string         `json:"doi"`
+	PMID           string         `json:"pmid"`
+	ArXivID        string         `json:"arxivId"`
+	URL            string         `json:"url"`
+	DocType        string         `json:"docType"`
+	Volume         string         `json:"volume"`
+	Number         string         `json:"number"`
+	Pages          string         `json:"pages"`
+	Publisher      string         `json:"publisher"`
+	City           string         `json:"city"`
+	Institution    string         `json:"institution"`
+	AccessDate     string         `json:"accessDate"` // 网页访问日期（GB/T [EB/OL] 用）
 }
 
 // AddManualPaper 校验并构造手动录入的文献元数据（信任边界输入校验）。
 // 非法 docType 回退 article；year 须在 [0, 2100]。
 func AddManualPaper(in ManualPaperInput) (model.Paper, error) {
+	return ManualPaper(in, false)
+}
+
+// ManualPaper 校验手动输入，仅在用户明确允许时接收缺摘要的条目。
+func ManualPaper(in ManualPaperInput, allowNoAbstract bool) (model.Paper, error) {
 	if strings.TrimSpace(in.Title) == "" {
 		return model.Paper{}, errors.New("manual: title 必填")
 	}
-	if strings.TrimSpace(in.Abstract) == "" {
-		return model.Paper{}, errors.New("manual: abstract 必填（入库文献必须携带摘要）")
+	if !allowNoAbstract && strings.TrimSpace(in.Abstract) == "" {
+		return model.Paper{}, errors.New("manual: abstract 默认必填（缺失时可显式 --allow-no-abstract）")
 	}
 	if in.Year < 0 || in.Year > 2100 {
 		return model.Paper{}, fmt.Errorf("manual: year %d 超出合理范围 [0, 2100]", in.Year)
+	}
+	source := strings.ToLower(strings.TrimSpace(in.AbstractSource))
+	switch source {
+	case "", "original", "manual", "ai":
+	default:
+		return model.Paper{}, errors.New("manual: abstractSource 须为 original|manual|ai")
+	}
+	if strings.TrimSpace(in.Abstract) == "" {
+		source = ""
 	}
 	docType := in.DocType
 	if !validDocType(docType) {
@@ -76,25 +91,27 @@ func AddManualPaper(in ManualPaperInput) (model.Paper, error) {
 		authors[i] = model.Author{Family: strings.TrimSpace(a.Family), Given: strings.TrimSpace(a.Given)}
 	}
 	p := model.Paper{
-		Title:       strings.TrimSpace(in.Title),
-		Authors:     authors,
-		Abstract:    strings.TrimSpace(in.Abstract),
-		Year:        in.Year,
-		Venue:       in.Venue,
-		DOI:         strings.TrimSpace(in.DOI),
-		PMID:        in.PMID,
-		ArXivID:     in.ArXivID,
-		URL:         in.URL,
-		DocType:     docType,
-		Volume:      in.Volume,
-		Number:      in.Number,
-		Pages:       in.Pages,
-		Publisher:   in.Publisher,
-		City:        in.City,
-		Institution: in.Institution,
-		AccessDate:  strings.TrimSpace(in.AccessDate),
-		Source:      SourceManual,
+		Title:          strings.TrimSpace(in.Title),
+		Authors:        authors,
+		Abstract:       strings.TrimSpace(in.Abstract),
+		AbstractSource: source,
+		Year:           in.Year,
+		Venue:          in.Venue,
+		DOI:            strings.TrimSpace(in.DOI),
+		PMID:           in.PMID,
+		ArXivID:        in.ArXivID,
+		URL:            in.URL,
+		DocType:        docType,
+		Volume:         in.Volume,
+		Number:         in.Number,
+		Pages:          in.Pages,
+		Publisher:      in.Publisher,
+		City:           in.City,
+		Institution:    in.Institution,
+		AccessDate:     strings.TrimSpace(in.AccessDate),
+		Source:         SourceManual,
 	}
+	p.SetFieldSources()
 	p.ID = p.ComputeID()
 	return p, nil
 }

@@ -73,10 +73,11 @@ func newLibAddCmd(d *deps) *cobra.Command {
 两种模式（二选一）：
   1. <metadata.json | ->  手动录入。读取元数据 JSON（单对象或对象数组），校验后入库并分配 citeKey。
                          传 - 从 stdin 读取（免临时文件）。
-                         必填 title、abstract（AI 需手动撰写）。可选 authors/year/venue/doi/pmid/arxivId/url/docType 等。
+                         必填 title，默认须有真实摘要 abstract。可选 authors/year/venue/doi/pmid/arxivId/url/docType 等。
+                         abstractSource 为 original/manual/ai（默认 manual），AI 摘要不参与评分。
   2. --doi/--pmid/--arxiv  按标识符反查（CrossRef / PubMed efetch / arXiv）并入库，返回 citeKey。
 
---require-abstract 仅作用于标识符反查模式：摘要缺失时拒绝入库（默认 soft：告警并仍入库）。
+缺摘要默认拒绝入库；可显式 --allow-no-abstract。数组整批提交或回滚。
 DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘要）。`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -86,6 +87,11 @@ DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘
 			}
 			f := d.fetcher
 			hardAbstract, _ := cmd.Flags().GetBool("require-abstract")
+			allow, _ := cmd.Flags().GetBool("allow-no-abstract")
+			if allow && hardAbstract && cmd.Flags().Changed("require-abstract") {
+				return &paramError{msg: "lib add: --allow-no-abstract 与 --require-abstract 冲突"}
+			}
+			allow = allow || !hardAbstract
 			idType, ident, idErr := identifierFromFlags(cmd)
 			if idErr != nil {
 				return idErr
@@ -94,7 +100,7 @@ DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘
 				if len(args) > 0 {
 					return &paramError{msg: "lib add: --" + idType + " 不接受位置参数"}
 				}
-				return addPaperByIdentifier(cmd.Context(), st, f, idType, ident, hardAbstract)
+				return addPaperByIdentifier(cmd.Context(), st, f, idType, ident, !allow)
 			}
 			if len(args) != 1 {
 				return &paramError{msg: "lib add 需要 <metadata.json | -> 或 --doi/--pmid/--arxiv <标识符>"}
@@ -103,17 +109,21 @@ DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘
 			if err != nil {
 				return err
 			}
-			results := make([]libAddResult, 0, len(inputs))
-			for _, in := range inputs {
-				p, err := core.AddManualPaper(in)
+			papers := make([]model.Paper, len(inputs))
+			for i, in := range inputs {
+				p, err := core.ManualPaper(in, allow)
 				if err != nil {
-					return &paramError{msg: err.Error()}
+					return &paramError{msg: fmt.Sprintf("lib add #%d: %v", i+1, err)}
 				}
-				citeKey, inserted, err := st.UpsertPaper(p)
-				if err != nil {
-					return err
-				}
-				results = append(results, libAddResult{CiteKey: citeKey, Title: p.Title, Inserted: inserted})
+				papers[i] = p
+			}
+			rows, err := st.UpsertPapers(papers)
+			if err != nil {
+				return err
+			}
+			results := make([]libAddResult, len(rows))
+			for i, row := range rows {
+				results[i] = libAddResult{CiteKey: row.CiteKey, Title: papers[i].Title, Inserted: row.Inserted}
 			}
 			return printJSON(struct {
 				Added  int            `json:"added"`
@@ -124,7 +134,8 @@ DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘
 	cmd.Flags().String("doi", "", "按 DOI 反查 CrossRef 并入库（与 <metadata.json> 二选一）")
 	cmd.Flags().String("pmid", "", "按 PMID 反查 PubMed 并入库（含摘要）")
 	cmd.Flags().String("arxiv", "", "按 arXiv ID 反查并入库")
-	cmd.Flags().Bool("require-abstract", false, "摘要缺失时拒绝入库（仅标识符反查；默认 soft：告警并仍入库）")
+	cmd.Flags().Bool("require-abstract", true, "摘要缺失时拒绝入库")
+	cmd.Flags().Bool("allow-no-abstract", false, "显式允许录入无摘要文献，不参与摘要评分")
 	return cmd
 }
 
@@ -168,7 +179,7 @@ func abstractGate(hasAbstract, hardRequire bool) absGateResult {
 }
 
 // addPaperByIdentifier 按标识符反查并入库（doi|pmid|arxiv）。
-// 摘要策略：默认 soft（缺失告警仍入库）；--require-abstract 时缺失拒绝。
+// 摘要策略：默认要求摘要，显式允许后才可缺失。
 func addPaperByIdentifier(ctx context.Context, st *storage.Store, f *core.MetadataFetcher, idType, ident string, hardRequireAbstract bool) error {
 	if f == nil {
 		return errNoFetcher
@@ -182,9 +193,9 @@ func addPaperByIdentifier(ctx context.Context, st *storage.Store, f *core.Metada
 	}
 	switch abstractGate(strings.TrimSpace(p.Abstract) != "", hardRequireAbstract) {
 	case absGateReject:
-		return &paramError{msg: fmt.Sprintf("lib add --%s: 文献 %q 无摘要，--require-abstract 已拒绝入库", idType, p.Title)}
+		return &paramError{msg: fmt.Sprintf("lib add --%s: 文献 %q 无摘要，已拒绝入库（可显式 --allow-no-abstract）", idType, p.Title)}
 	case absGateWarn:
-		fmt.Fprintf(os.Stderr, "litkit: 文献 %q 无摘要，仍已入库（摘要工作流不可用；可用 --require-abstract 硬拒）\n", p.Title)
+		fmt.Fprintf(os.Stderr, "litkit: 文献 %q 无摘要，将跳过摘要评分\n", p.Title)
 	}
 	citeKey, inserted, err := st.UpsertPaper(*p)
 	if err != nil {

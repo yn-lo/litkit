@@ -196,7 +196,7 @@ func TestFilterSince(t *testing.T) {
 		{Title: "b", Year: 2022},
 		{Title: "c", Year: 2019},
 	}
-	out := filterSince(papers, 2021)
+	out := SearchOptions{Since: 2021}.FilterYears(papers)
 	if len(out) != 1 || out[0].Title != "b" {
 		t.Fatalf("应只留 2022，got %+v", out)
 	}
