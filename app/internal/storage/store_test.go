@@ -1101,3 +1101,63 @@ func TestConcurrentOpen(t *testing.T) {
 	close(start)
 	wg.Wait()
 }
+
+func TestWorkflowIdentityAndProvenance(t *testing.T) {
+	s := newTestStore(t)
+	a := paper("Editorial", "", "Smith", "Jones")
+	a.PMID = "123"
+	a.Abstract = "source"
+	a.AbstractSource = "original"
+	key, _, err := s.UpsertPaper(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := a
+	b.PMID = "456"
+	if k, added, err := s.UpsertPaper(b); err != nil || !added || k == key {
+		t.Errorf("conflicting PMID merged: %s %v", k, err)
+	}
+	a.DOI = "https://doi.org/10.1/Example"
+	a.Authors = a.Authors[:1]
+	a.Abstract = "generated"
+	a.AbstractSource = "ai"
+	if k, added, err := s.UpsertPaper(a); err != nil || added || k != key {
+		t.Errorf("upgrade: %s %v", k, err)
+	}
+	p, err := s.GetByDOI("10.1/example")
+	if err != nil || p == nil || p.CiteKey != key || p.Abstract != "source" || p.AbstractSource != "original" || len(p.Authors) != 2 {
+		t.Errorf("lost metadata: %+v %v", p, err)
+	}
+	a.PMID = "456"
+	if _, _, err := s.UpsertPaper(a); err == nil {
+		t.Error("accepted conflicting identifiers")
+	}
+}
+
+func TestWorkflowLegacyDOI(t *testing.T) {
+	s := newTestStore(t)
+	k, _, err := s.UpsertPaper(paper("Legacy", "10.1/legacy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("UPDATE papers SET doi='https://doi.org/10.1/legacy' WHERE cite_key=?", k); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetByDOI("10.1/legacy")
+	if err != nil || got == nil || got.CiteKey != k || got.DOI != "10.1/legacy" {
+		t.Errorf("legacy DOI: %+v %v", got, err)
+	}
+	if _, err = s.db.Exec("UPDATE papers SET doi='10.1/legacy' WHERE cite_key=?", k); err != nil {
+		t.Fatal(err)
+	}
+	k2, _, err := s.UpsertPaper(paper("Another", "10.1/other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("UPDATE papers SET doi='doi:10.1/legacy' WHERE cite_key=?", k2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.GetByDOI("10.1/legacy"); err == nil {
+		t.Error("ambiguous legacy DOI")
+	}
+}

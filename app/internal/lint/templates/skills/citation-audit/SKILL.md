@@ -72,7 +72,7 @@ description: 逐句识别需要文献支撑的断言，检索文献并核验证�
 litkit search "<英文关键词>" -s pubmed,crossref -n 10   # 检索并入库
 litkit search "<关键词>" --no-store                      # 试检索，不入库
 litkit lib get <citeKey>                                 # 取摘要与元数据
-litkit verify manuscript/*.md --mode draft               # 引用健康检查（含 R5.7 撤稿）
+litkit verify manuscript/*.md --aggregate --mode draft               # 引用健康检查（含 R5.7 撤稿）
 ```
 
 ## 已知限制

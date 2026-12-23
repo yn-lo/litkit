@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"litkit/internal/config"
 	"litkit/internal/lint"
+	"litkit/internal/model"
 )
 
 func TestProjectSpecCLI(t *testing.T) {
@@ -84,6 +86,79 @@ func TestProjectStylePriority(t *testing.T) {
 			if tc.want == "" && err == nil || tc.want != "" && (err != nil || st.Name != tc.want) {
 				t.Errorf("%s style %v: %v", cmd.Name(), tc, err)
 			}
+		}
+	}
+}
+
+func TestWorkflowCLI(t *testing.T) {
+	dir := t.TempDir()
+	st := newTestStoreCmd(t)
+	cfg := &config.Config{WorkDir: dir}
+	key, _, err := st.UpsertPaper(model.Paper{Title: "Sample", Abstract: "Study", DOI: "10.1/x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) error {
+		cmd := newRootCmd(&deps{cfg: cfg, store: st})
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
+	put := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	a := put("a.md", "## 引言\n\n## 资料与方法\n\n|结果|[@"+key+"]|")
+	b := put("b.md", "## 结果\n\n## 讨论\n\n## 结论")
+	if err := run("verify", a, b, "--aggregate", "--no-md", "--rule", "R1.5,R5.6"); err != nil {
+		t.Errorf("aggregate: %v", err)
+	}
+	if refs, err := st.GetRefsByManuscript("a.md"); err != nil || len(refs) != 1 {
+		t.Errorf("local indexing: %+v %v", refs, err)
+	}
+	put("a.md", "正文。\n\n|列|[@MISSING]|")
+	if err := run("verify", a, "--no-md", "--rule", "R5.6"); exitCodeOf(err) != 1 {
+		t.Errorf("table: %v", err)
+	}
+	if refs, err := st.GetRefsByManuscript("a.md"); err != nil || len(refs) != 0 {
+		t.Errorf("stale refs: %+v %v", refs, err)
+	}
+	put("a.md", "# 参考文献\n\n[1] Smith")
+	if err := run("verify", a, "--no-md", "--rule", "R5.6"); err != nil {
+		t.Error(err)
+	}
+	put("a.md", "正文 [@"+key+"]。\n# 参考文献\n[1] Smith")
+	if err := run("manuscript", a, "--strict"); err == nil {
+		t.Error("duplicate references")
+	}
+}
+
+func TestWorkflowSummaryExport(t *testing.T) {
+	st := newTestStoreCmd(t)
+	p := model.Paper{Title: "Test", DOI: "10.1/test", Abstract: "sample", Year: 2021, Authors: []model.Author{{Family: "Smith"}}}
+	key, _, err := st.UpsertPaper(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.CiteKey = key
+	path := filepath.Join(t.TempDir(), "summary.json")
+	for _, title := range []string{"Test", "Different"} {
+		p.Title = title
+		data, err := json.Marshal([]model.PaperSummary{p.Summarize()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		ps, _, err := exportPapers(&deps{store: st}, []string{path}, "", false)
+		if title == "Test" && (err != nil || len(ps) != 1 || ps[0].DOI != p.DOI) {
+			t.Errorf("missing DOI %v %v", ps, err)
+		}
+		if title != "Test" && err == nil {
+			t.Error("accepted wrong project key")
 		}
 	}
 }

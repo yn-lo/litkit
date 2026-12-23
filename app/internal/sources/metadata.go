@@ -65,7 +65,7 @@ func (f *MetadataFetcher) Fetch(ctx context.Context, idType, identifier string) 
 	}
 	switch idType {
 	case "doi":
-		return f.fetchDOI(ctx, identifier)
+		return f.fetchDOI(ctx, model.NormalizeDOI(identifier))
 	case "pmid":
 		return f.fetchPMID(ctx, identifier)
 	case "arxiv":

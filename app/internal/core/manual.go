@@ -111,6 +111,7 @@ func ManualPaper(in ManualPaperInput, allowNoAbstract bool) (model.Paper, error)
 		AccessDate:     strings.TrimSpace(in.AccessDate),
 		Source:         SourceManual,
 	}
+	p.NormalizeIdentifiers()
 	p.SetFieldSources()
 	p.ID = p.ComputeID()
 	return p, nil

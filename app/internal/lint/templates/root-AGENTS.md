@@ -35,14 +35,14 @@
 ```bash
 litkit spec validate
 litkit search "nursing education" -n 3
-litkit verify manuscript/*.md --mode draft
+litkit verify manuscript/*.md --aggregate --mode draft
 ```
 
 先提出问题，再检索支持、反对和不确定证据，据此调整论断。默认检索摘要，不能从摘要推断未报告的信息。模型评分只辅助排查。
 
 局部核验可加 `--check citation`。校对时加 `manuscript --preview`，另存 `.preview.md` 格式的校对稿。
 
-核验后读 JSON 的 `exitHint`。`fix_and_rerun` 表示有错误，`manual_review` 表示需复核。`litkit fix` 会原地改稿，优先指定需要修复的规则。提交前执行 `litkit verify manuscript/*.md --mode final --strict`，核对未解决项。仅在需要产物时执行 `litkit manuscript draft.md --strict`。
+核验后读 JSON 的 `exitHint`。`fix_and_rerun` 表示有错误，`manual_review` 表示需复核。同稿各章按顺序用 `--aggregate`，独立稿件分开检查。先用 `litkit fix draft.md --dry-run` 预览，写回可选 `--backup`。提交前执行 `litkit verify manuscript/*.md --aggregate --mode final --strict`，核对未解决项。仅在需要产物时执行 `litkit manuscript draft.md --strict`。
 
 ## 更改与升级
 

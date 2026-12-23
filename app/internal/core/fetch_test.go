@@ -71,6 +71,11 @@ func newFetchTestEnv(t *testing.T, store *storage.Store) *fetchTestEnv {
 			return
 		}
 		switch doi {
+		case "10.1/retry":
+			writeJSON(w, map[string]any{
+				"best_oa_location": map[string]any{"url_for_pdf": env.srv.URL + "/landing"},
+				"oa_locations":     []map[string]any{{"url_for_pdf": env.srv.URL + "/html"}, {"url_for_pdf": env.srv.URL + "/pdf/paper.pdf"}},
+			})
 		case "10.1/oa":
 			writeJSON(w, map[string]any{
 				"is_oa": true,
@@ -92,6 +97,10 @@ func newFetchTestEnv(t *testing.T, store *storage.Store) *fetchTestEnv {
 		}
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprintf(w, `<html><embed type="application/pdf" src="%s/pdf/paper.pdf"></html>`, env.srv.URL)
+	})
+	mux.HandleFunc("/html", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html>landing</html>"))
 	})
 	mux.HandleFunc("/pdf/paper.pdf", func(w http.ResponseWriter, r *http.Request) {
 		env.pdfCount++
@@ -445,7 +454,7 @@ func TestResolveUnpaywallPrefersURLForPDF(t *testing.T) {
 	env := newFetchTestEnv(t, s)
 	doi := "10.1/oa"
 	got, reason := env.fetcher.resolveUnpaywallWithReason(t.Context(), doi)
-	if !strings.Contains(got, "/pdf/paper.pdf") {
+	if len(got) == 0 || !strings.Contains(got[0], "/pdf/paper.pdf") {
 		t.Fatalf("应优先取 url_for_pdf（reason=%q），got %q", reason, got)
 	}
 }
@@ -454,7 +463,7 @@ func TestResolveUnpaywallNoEmail(t *testing.T) {
 	s := newFetchTestStore(t)
 	env := newFetchTestEnv(t, s)
 	env.fetcher.unpaywallEmail = ""
-	if got, reason := env.fetcher.resolveUnpaywallWithReason(t.Context(), "10.1/oa"); got != "" {
+	if got, reason := env.fetcher.resolveUnpaywallWithReason(t.Context(), "10.1/oa"); len(got) != 0 {
 		t.Fatalf("无 email 应跳过 Unpaywall（reason=%q），got %q", reason, got)
 	}
 }
@@ -486,5 +495,14 @@ func TestReviewFetchOptIn(t *testing.T) {
 	f := NewFulltextFetcher(nil, httpclient.New(httpclient.Options{}), "", "", "")
 	if f.sciHubBase != "" {
 		t.Fatal("mirror enabled by default")
+	}
+}
+
+func TestWorkflowRetryOA(t *testing.T) {
+	s := newFetchTestStore(t)
+	env := newFetchTestEnv(t, s)
+	res, err := env.fetcher.Fetch(t.Context(), insertPaper(t, s, "10.1/retry"))
+	if err != nil || res.Via != "unpaywall" || !strings.Contains(res.Fulltext, "Hello PDF") || env.sciCount != 0 {
+		t.Errorf("failed OA fallback: %+v %v", res, err)
 	}
 }

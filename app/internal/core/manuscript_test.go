@@ -686,3 +686,13 @@ func TestReviewMissingAbstract(t *testing.T) {
 		t.Fatalf("no abstract: %+v %v", res, err)
 	}
 }
+
+func TestWorkflowClusters(t *testing.T) {
+	st := newFakeStore()
+	st.papers["a1"] = pOne
+	st.papers["a2"] = pTwo
+	res := process(t, st, nil, "[@a1] then [@a1,a2] and [@] [@,]", "gb7714-2025")
+	if len(res.Unresolved) != 2 || res.CitationMap["a1"] != "[1]" {
+		t.Errorf("clusters %v invalid %v", res.CitationMap, res.Unresolved)
+	}
+}

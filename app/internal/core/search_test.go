@@ -706,3 +706,10 @@ func TestSearchChecksPublicationYearBeforeDedup(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowSearchIdentity(t *testing.T) {
+	ps := dedupPapers([]model.Paper{{Title: "Editorial", PMID: "1"}, {Title: "Editorial", PMID: "2"}, {Title: "Editorial", PMID: "1", DOI: "https://doi.org/10.1/X"}, {DOI: "10.1/x", Title: "Updated"}})
+	if len(ps) != 2 || ps[0].DOI != "10.1/x" {
+		t.Errorf("unexpected identity resolution: %+v", ps)
+	}
+}

@@ -94,3 +94,19 @@ func TestSpecVersionAndPresetRoundTrip(t *testing.T) {
 		t.Error("accepted invalid version")
 	}
 }
+
+func TestWorkflowProtectedText(t *testing.T) {
+	if len(markdownTextForCheck(nil)) != 0 {
+		t.Error("invented empty line")
+	}
+	text := "P<0.05，见 [待引证] 且 P>0.5。"
+	if got := markdownTextForCheck([]string{text})[0]; got != text {
+		t.Error(got)
+	}
+	front := "---\ntitle: \"**标题**\"\n---\n"
+	tail := "\n|**甲**|p=.01|\n# 参考文献\n[1] **引用**。"
+	input := front + "group=0.5，CRP=0.5，测得p=.05。" + tail
+	if out, _ := ApplyFixes(input, DefaultSpec(), FixableRules()); out != strings.Replace(input, "p=.05", "P=0.050", 1) {
+		t.Errorf("changed protected content: %s", out)
+	}
+}

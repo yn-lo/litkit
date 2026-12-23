@@ -18,15 +18,17 @@ import (
 	"litkit/internal/config"
 	"litkit/internal/core"
 	"litkit/internal/csl"
+	"litkit/internal/lint"
 	"litkit/internal/model"
 )
 
 // manuscriptOutput 默认输出（精简视图 + 产物清单，FR-IFACE-04）。
 type manuscriptOutput struct {
-	CitationMap map[string]string    `json:"citationMap"`
-	Papers      []model.PaperSummary `json:"papers"`
-	Unresolved  []string             `json:"unresolved"`
-	Files       map[string]string    `json:"files"`
+	Clusters    []core.CitationCluster `json:"clusters,omitempty"`
+	CitationMap map[string]string      `json:"citationMap"`
+	Papers      []model.PaperSummary   `json:"papers"`
+	Unresolved  []string               `json:"unresolved"`
+	Files       map[string]string      `json:"files"`
 }
 
 // 产物目录权限（对齐仓库惯例 0750，gosec G301）。
@@ -67,7 +69,10 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 
 			allow, _ := cmd.Flags().GetBool("allow-no-abstract")
 			strict, _ := cmd.Flags().GetBool("strict")
-			resolved, err := core.ResolveWithOptions(cmd.Context(), st, f, string(src), allow)
+			keep, _ := cmd.Flags().GetBool("keep-references")
+			showClusters, _ := cmd.Flags().GetBool("clusters")
+			prefix, body, refs := lint.SplitManuscript(string(src))
+			resolved, err := core.ResolveWithOptions(cmd.Context(), st, f, body, allow)
 			if err != nil {
 				return err
 			}
@@ -77,7 +82,10 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 				}
 				return &exitError{code: 1}
 			}
-			res, err := core.FormatManuscript(resolved, style)
+			if refs != "" && len(resolved.Papers) > 0 && !keep {
+				return &paramError{msg: "manuscript: 已存在参考文献节，移除该节后自动生成，或用 --keep-references 保留原列表并人工核对编号"}
+			}
+			res, err := formatDraft(resolved, style, prefix, refs, showClusters)
 			if err != nil {
 				return err
 			}
@@ -103,6 +111,9 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 			// 正文用自描述标记（[@doi:{DOI} — 标题]），便于人工核查引用指向。
 			if preview {
 				pres := core.FormatPreview(resolved)
+				if refs != "" {
+					pres.Bibliography = nil
+				}
 				p, err := core.WritePreviewOutput(outDir, base, ts, pres, core.RefListHeading(lang))
 				if err != nil {
 					return err
@@ -112,6 +123,7 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 
 			return printJSON(manuscriptOutput{
 				CitationMap: res.CitationMap,
+				Clusters:    res.Clusters,
 				Papers:      model.SummarizePapers(res.Papers),
 				Unresolved:  res.Unresolved,
 				Files:       files,
@@ -122,6 +134,8 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 	cmd.Flags().String("lang", configuredLang(cfg), "写作语言模式 zh|en（默认 LITKIT_LANG）")
 	cmd.Flags().StringP("style", "s", "", "引用样式：gb7714-2025|apa|ieee 或 .csl 路径（默认取项目 citation.style，再按语言）")
 	cmd.Flags().Bool("allow-no-abstract", false, "允许反查无摘要的占位符入库并引用（默认列入 unresolved）")
+	cmd.Flags().Bool("clusters", false, "按位置输出引用簇及正文 UTF-8 字节区间")
+	cmd.Flags().Bool("keep-references", false, "已有文末参考文献时保留原列表，不自动追加，编号需人工核对")
 	cmd.Flags().Bool("strict", false, "有未解析引用时退出 1，不写排版产物")
 	cmd.Flags().Bool("preview", false, "生成校对版 md：内联自描述标记 [@doi:{DOI} — 标题]/[@标题]，用于核对引用指向，不经过 CSL")
 	cmd.Flags().Bool("docx", false, "生成 Word（需 Pandoc）")
@@ -189,4 +203,28 @@ func writeManuscriptArtifacts(outDir, base, ts string, res *core.ManuscriptResul
 		}
 	}
 	return files, nil
+}
+
+func formatDraft(resolved *core.ResolvedManuscript, style *csl.Style, prefix, refs string, showClusters bool) (*core.ManuscriptResult, error) {
+	if prefix != "" {
+		resolved.HadBOM = strings.HasPrefix(prefix, "\uFEFF")
+		prefix = strings.TrimPrefix(prefix, "\uFEFF")
+		for i := range resolved.Items {
+			resolved.Items[i].Start += len(prefix)
+			resolved.Items[i].End += len(prefix)
+		}
+	}
+	resolved.Source = prefix + resolved.Source + refs
+	res, err := core.FormatManuscript(resolved, style)
+	if err != nil {
+		return nil, err
+	}
+
+	if refs != "" {
+		res.Bibliography = nil
+	}
+	if !showClusters {
+		res.Clusters = nil
+	}
+	return res, nil
 }

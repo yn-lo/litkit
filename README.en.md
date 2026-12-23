@@ -31,6 +31,8 @@ Search and import require abstracts by default. `search --keep-no-abstract` disp
 
 Use `search --record query.json` to save a new search record. `verify --strict` returns 1 when manual review is needed. `manuscript --strict` returns 1 without writing files on unresolved references. Global `--json-errors` emits command errors as JSON on stderr.
 
+Use `verify --aggregate` for chapters of one manuscript, in reading order. Run `fix --dry-run` to preview changes and `fix --backup` to save the original before editing. Use `manuscript --clusters` for per-occurrence details. With `--keep-references`, check numbering against the existing bibliography manually. Use `export --keys Aaa,Bbb --strict` to require all requested records.
+
 ## Features
 
 | Capability             | Description                                                                                                               |

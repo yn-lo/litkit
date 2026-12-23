@@ -222,3 +222,28 @@ func TestFixCmd_noChangesSkipsRewrite(t *testing.T) {
 		t.Errorf("无违规文件不应被改写，got %q", string(got))
 	}
 }
+
+func TestWorkflowFixMixedEndings(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "draft.md")
+	src := "\uFEFF---\r\ntitle: \"**Example**\"\n---\r\np=.02。\n# 参考文献\r\n[1] **原文**。\n"
+	if err := os.WriteFile(file, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, opt := range []string{"--dry-run", "--backup"} {
+		cmd := newFixTestCmd()
+		cmd.SetArgs([]string{file, opt})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		want := src
+		if opt == "--backup" {
+			want = strings.Replace(src, "p=.02", "P=0.020", 1)
+			if b, err := os.ReadFile(file + ".bak"); err != nil || string(b) != src {
+				t.Fatal("lost backup")
+			}
+		}
+		if b, err := os.ReadFile(file); err != nil || string(b) != want {
+			t.Errorf("modified protected bytes: %q", b)
+		}
+	}
+}

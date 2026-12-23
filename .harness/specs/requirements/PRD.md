@@ -128,7 +128,7 @@ litkit 是一个面向**国内学术写作场景**的论文工具包：检索文
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
 | FR-SEARCH-01 | `search` 跨源并发检索 | P0 | 多源并发，单源失败不影响其他，错误归入 errors 字段 |
-| FR-SEARCH-02 | 结果按 DOI→title→id 三级去重 | P0 | 同文跨源合并为一条 |
+| FR-SEARCH-02 | 优先按 DOI、PMID、arXiv ID 校验身份，结合题名和首位作者去重 | P0 | 同文跨源合并为一条 |
 | FR-SEARCH-03 | 默认过滤无摘要结果 | P0 | `--keep-no-abstract` 展示但不存缺摘要条目，`--allow-no-abstract` 保留并允许入库，`--no-store` 优先 |
 | FR-SEARCH-04 | 支持 sources / max_results_per_source / year 参数 | P0 | year 参数语义按源能力文档化 |
 | FR-SEARCH-05 | 每源独立 `search_<source>` 工具 | P1 | 默认源均有独立定向工具 |

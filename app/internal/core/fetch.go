@@ -115,24 +115,9 @@ func (f *FulltextFetcher) Fetch(ctx context.Context, ref string) (*FetchResult, 
 		return nil, fmt.Errorf("fetch: 论文 %s 无 DOI，Unpaywall/Sci-Hub 均需 DOI", p.CiteKey)
 	}
 
-	// 1) Unpaywall OA 优先（FR-FETCH-02）
-	pdfURL, via := "", ""
-	unpayURL, unpayReason := f.resolveUnpaywallWithReason(ctx, p.DOI)
-	if unpayURL != "" {
-		pdfURL, via = unpayURL, "unpaywall"
-	} else {
-		// 2) Sci-Hub 兜底（FR-FETCH-03）：继续尝试并记录失败原因
-		sciURL, sciReason := f.resolveSciHubWithReason(ctx, p.DOI)
-		if sciURL != "" {
-			pdfURL, via = sciURL, "scihub"
-		} else {
-			return nil, fmt.Errorf("fetch: 未找到可用 PDF：Unpaywall（%s）；Sci-Hub（%s）", unpayReason, sciReason)
-		}
-	}
-
-	pdfPath, err := f.downloadPDF(ctx, pdfURL, p.CiteKey)
+	pdfPath, pdfURL, via, err := f.fetchPDF(ctx, p)
 	if err != nil {
-		return nil, fmt.Errorf("fetch: 下载 PDF 失败: %w", err)
+		return nil, err
 	}
 
 	text, err := f.extractText(pdfPath)
@@ -150,6 +135,37 @@ func (f *FulltextFetcher) Fetch(ctx context.Context, ref string) (*FetchResult, 
 	}
 
 	return &FetchResult{CiteKey: p.CiteKey, PdfPath: pdfPath, Fulltext: text, Via: via}, nil
+}
+
+// fetchPDF 优先逐条尝试 OA 直链，落地页次之，最后才考虑已配置的其他来源。
+func (f *FulltextFetcher) fetchPDF(ctx context.Context, p *model.Paper) (string, string, string, error) {
+	urls, reason := f.resolveUnpaywallWithReason(ctx, p.DOI)
+	var failures []string
+	for j, u := range urls {
+		if err := ctx.Err(); err != nil {
+			return "", "", "", err
+		}
+		path, err := f.downloadPDF(ctx, u, p.CiteKey)
+		if err == nil {
+			return path, u, "unpaywall", nil
+		}
+		failures = append(failures, fmt.Sprintf("候选 %d: %v", j+1, err))
+	}
+	if err := ctx.Err(); err != nil {
+		return "", "", "", err
+	}
+	if len(failures) > 0 {
+		reason = strings.Join(failures, "；")
+	}
+	u, other := f.resolveSciHubWithReason(ctx, p.DOI)
+	if u != "" {
+		path, err := f.downloadPDF(ctx, u, p.CiteKey)
+		if err == nil {
+			return path, u, "scihub", nil
+		}
+		other = err.Error()
+	}
+	return "", "", "", fmt.Errorf("fetch: 未找到可用 PDF：Unpaywall（%s）；Sci-Hub（%s）", reason, other)
 }
 
 // lookup 定位论文：3–5 位纯字母视为 cite_key，否则按 DOI 查询。
@@ -191,55 +207,63 @@ type unpaywallLocation struct {
 	URLForPDF string `json:"url_for_pdf"`
 }
 
-// resolveUnpaywallWithReason 按 DOI 解析最佳 OA PDF URL；无 email / 非 OA / 请求失败返回空串，并额外返回失败原因（诊断用，FR-FETCH 可诊断性）。
-func (f *FulltextFetcher) resolveUnpaywallWithReason(ctx context.Context, doi string) (string, string) {
+// resolveUnpaywallWithReason 按 DOI 解析OA PDF 候选；无 email / 非 OA / 请求失败返回空列表，并额外返回失败原因（诊断用，FR-FETCH 可诊断性）。
+func (f *FulltextFetcher) resolveUnpaywallWithReason(ctx context.Context, doi string) ([]string, string) {
 	if f.unpaywallBase == "" {
-		return "", "Unpaywall 未配置基址"
+		return nil, "Unpaywall 未配置基址"
 	}
 	if f.unpaywallEmail == "" {
-		return "", "未设置 LITKIT_UNPAYWALL_EMAIL（已跳过 Unpaywall）"
+		return nil, "未设置 LITKIT_UNPAYWALL_EMAIL（已跳过 Unpaywall）"
 	}
 	u := f.unpaywallBase + "/" + url.PathEscape(doi) + "?email=" + url.QueryEscape(f.unpaywallEmail)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return "", fmt.Sprintf("Unpaywall 构造请求失败：%v", err)
+		return nil, fmt.Sprintf("Unpaywall 构造请求失败：%v", err)
 	}
 	req.Header.Set("User-Agent", fetchUserAgent)
 	resp, err := f.client.Do(ctx, req)
 	if err != nil {
-		return "", fmt.Sprintf("Unpaywall 请求失败：%v", err)
+		return nil, fmt.Sprintf("Unpaywall 请求失败：%v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Sprintf("Unpaywall HTTP %d", resp.StatusCode)
+		return nil, fmt.Sprintf("Unpaywall HTTP %d", resp.StatusCode)
 	}
 	data, err := readLimited(resp.Body, maxMetaBytes)
 	if err != nil {
-		return "", fmt.Sprintf("Unpaywall 读取响应失败：%v", err)
+		return nil, fmt.Sprintf("Unpaywall 读取响应失败：%v", err)
 	}
 	var r unpaywallResponse
 	if err := json.Unmarshal(data, &r); err != nil {
-		return "", fmt.Sprintf("Unpaywall 响应解析失败：%v", err)
+		return nil, fmt.Sprintf("Unpaywall 响应解析失败：%v", err)
 	}
-	if loc := r.BestOALocation; loc != nil {
-		if u := pickPDFURL(loc.URLForPDF, loc.URL); u != "" {
-			return u, ""
+	const maxCandidates = 5
+	locs := r.OALocations
+	if r.BestOALocation != nil {
+		locs = append([]unpaywallLocation{*r.BestOALocation}, locs...)
+	}
+	var urls []string
+	seen := map[string]bool{}
+	for _, direct := range []bool{true, false} {
+		for _, loc := range locs {
+			u := loc.URLForPDF
+			if !direct {
+				u = loc.URL
+			}
+			u = strings.TrimSpace(u)
+			if u != "" && !seen[u] {
+				seen[u] = true
+				urls = append(urls, u)
+				if len(urls) == maxCandidates {
+					return urls, ""
+				}
+			}
 		}
 	}
-	for _, loc := range r.OALocations {
-		if u := pickPDFURL(loc.URLForPDF, loc.URL); u != "" {
-			return u, ""
-		}
+	if len(urls) > 0 {
+		return urls, ""
 	}
-	return "", "Unpaywall 无可用 OA PDF 链接"
-}
-
-// pickPDFURL 优先取 url_for_pdf，回退 url。
-func pickPDFURL(pdfURL, pageURL string) string {
-	if u := strings.TrimSpace(pdfURL); u != "" {
-		return u
-	}
-	return strings.TrimSpace(pageURL)
+	return nil, "Unpaywall 无可用 OA PDF 链接"
 }
 
 // ---- Sci-Hub 兜底（FR-FETCH-03）----

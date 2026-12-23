@@ -153,7 +153,7 @@ func newSearchCmd(d *deps) *cobra.Command {
 		Use:   "search <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since YEAR] [-y year] [--keep-no-abstract | --allow-no-abstract] [--exclude TERM,...] [--record PATH] [--no-store] [--full]",
 		Short: "跨源并发检索文献",
 		Long: `跨源并发检索文献，默认输出精简视图（citeKey/title/firstAuthor/year/abstract），
-面向 AI agent 调用（FR-IFACE-04）。结果按 DOI→title→id 三级去重，年份倒序。
+面向 AI agent 调用（FR-IFACE-04）。结果优先按 DOI、PMID、arXiv ID 核对身份，缺失时结合题名和首位作者去重，年份倒序。
 
 检索词：英文关键词命中更高（arXiv/PubMed/OpenAlex/S2/bioRxiv/medRxiv 多为英文语料）；
 如需检索中文语料，用 -s crossref,doaj（中文关键词可命中中文标题/中文摘要，FR-SRC-20/21）。

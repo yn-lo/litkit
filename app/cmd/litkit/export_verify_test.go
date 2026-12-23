@@ -30,7 +30,7 @@ func TestReadPapersFile(t *testing.T) {
 		if err := os.WriteFile(p, []byte(tc.content), 0o600); err != nil {
 			t.Fatalf("write fixture: %v", err)
 		}
-		got, err := readPapersFile(p)
+		got, err := readPapersFile(&deps{}, p)
 		if tc.wantErr {
 			if err == nil {
 				t.Errorf("%s: 应报错，got %d 条", tc.name, len(got))
@@ -73,7 +73,7 @@ func TestDedupPapers(t *testing.T) {
 func TestExportPapers_PropagatesStoreError(t *testing.T) {
 	want := errors.New("database unavailable")
 	d := &deps{storeErr: want}
-	if _, err := exportPapers(d, nil, "", true); !errors.Is(err, want) {
+	if _, _, err := exportPapers(d, nil, "", true); !errors.Is(err, want) {
 		t.Fatalf("export 应传播存储初始化错误，got %v", err)
 	}
 }

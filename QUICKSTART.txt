@@ -93,9 +93,11 @@ litkit 是一个命令行工具，帮你做四件事：
 
 第 5 步：格式检查与自动修正
   litkit verify manuscript\chapter1.md --type empirical --lang zh --mode draft
-  litkit fix manuscript\chapter1.md
+  litkit fix manuscript\chapter1.md --dry-run
+  litkit fix manuscript\chapter1.md --backup
   litkit verify manuscript\chapter1.md --type empirical --lang zh --mode draft
 
+  分章写作时，按顺序传入同一稿件的各章并添加 --aggregate，统一核验整稿。
   先 verify 看问题 -> 用 fix 自动修能修的 -> 再 verify 确认。
   不要对着报告逐行手改标点，fix 能处理大部分格式问题。
   --type 和 --lang 如果已在 init 时选过，可以省略。

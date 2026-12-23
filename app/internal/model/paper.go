@@ -84,7 +84,7 @@ func (p Paper) ComputeID() string {
 	var seed string
 	switch {
 	case p.DOI != "":
-		seed = "doi:" + p.DOI
+		seed = "doi:" + NormalizeDOI(p.DOI)
 	case p.PMID != "":
 		seed = "pmid:" + p.PMID
 	case p.ArXivID != "":
@@ -121,4 +121,53 @@ type CitationScore struct {
 	PromptVersion string  `json:"promptVersion"`
 	Score         float64 `json:"score"`     // 0.0 ~ 1.0
 	Rationale     string  `json:"rationale"` // LLM 评分理由
+}
+
+// NormalizeDOI 统一裸 DOI、解析器 URL 和 doi: 前缀。
+func NormalizeDOI(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	for _, prefix := range []string{"https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "http://dx.doi.org/", "doi:"} {
+		if strings.HasPrefix(s, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(s, prefix))
+		}
+	}
+	return s
+}
+
+// NormalizeIdentifiers 清理各入口的文献标识符。
+func (p *Paper) NormalizeIdentifiers() {
+	p.DOI = NormalizeDOI(p.DOI)
+	p.PMID = strings.TrimSpace(p.PMID)
+	p.ArXivID = strings.TrimSpace(p.ArXivID)
+}
+
+// CompareIdentifiers 比较已规范化的强标识符。两者同时为真时必须报告冲突。
+func (p Paper) CompareIdentifiers(other Paper) (shared, conflict bool) {
+	for _, pair := range [][2]string{{p.DOI, other.DOI}, {p.PMID, other.PMID}, {p.ArXivID, other.ArXivID}} {
+		if pair[0] == "" || pair[1] == "" {
+			continue
+		}
+		if pair[0] == pair[1] {
+			shared = true
+		} else {
+			conflict = true
+		}
+	}
+	return shared, conflict
+}
+
+// AuthorSignature 仅用于缺少共同标识符时的题名回退。
+func (p Paper) AuthorSignature() string {
+	return strings.ToLower(strings.Join(strings.Fields(p.FirstAuthor()), ""))
+}
+
+// CompatibleAuthor 允许为缺失的作者信息补录首位作者。
+func (p Paper) CompatibleAuthor(other Paper) bool {
+	a, b := p.AuthorSignature(), other.AuthorSignature()
+	return a == "" || b == "" || a == b
+}
+
+// ConflictingMetadata 避免同一标识符下题名和作者同时变化时静默覆盖。
+func (p Paper) ConflictingMetadata(other Paper, sameTitle bool) bool {
+	return !sameTitle && p.Title != "" && other.Title != "" && !p.CompatibleAuthor(other)
 }

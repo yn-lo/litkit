@@ -6,7 +6,7 @@ import (
 )
 
 // CitationRE 匹配单行占位符，第一组为括号内去掉 @ 的文本。
-var CitationRE = regexp.MustCompile(`\[@([^\[\]\r\n]+)\]`)
+var CitationRE = regexp.MustCompile(`\[@([^\[\]\r\n]*)\]`)
 
 // Identifier 区分现场反查标识符与本地 citeKey。
 func Identifier(token string) (string, string, bool) {
@@ -47,4 +47,22 @@ func CiteKeys(inner string) []string {
 		}
 	}
 	return tokens
+}
+
+// MalformedCitation 只检查占位符结构，保留反查题名中的逗号。
+func MalformedCitation(inner string) bool {
+	for {
+		inner = strings.TrimSpace(inner)
+		if _, id, ok := Identifier(inner); ok {
+			return id == ""
+		}
+		token, rest, more := strings.Cut(inner, ",")
+		if strings.TrimSpace(token) == "" {
+			return true
+		}
+		if !more {
+			return false
+		}
+		inner = rest
+	}
 }

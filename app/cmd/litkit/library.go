@@ -59,9 +59,10 @@ func newLibraryCmd(d *deps) *cobra.Command {
 
 // libAddResult 单篇手动录入结果。
 type libAddResult struct {
-	CiteKey  string `json:"citeKey"`
-	Title    string `json:"title"`
-	Inserted bool   `json:"inserted"` // true=首次入库；false=更新已有文献（citeKey 不变）
+	Preserved []string `json:"preserved,omitempty"`
+	CiteKey   string   `json:"citeKey"`
+	Title     string   `json:"title"`
+	Inserted  bool     `json:"inserted"` // true=首次入库；false=更新已有文献（citeKey 不变）
 }
 
 func newLibAddCmd(d *deps) *cobra.Command {
@@ -86,6 +87,7 @@ DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘
 				return err
 			}
 			f := d.fetcher
+			replace, _ := cmd.Flags().GetBool("replace-metadata")
 			hardAbstract, _ := cmd.Flags().GetBool("require-abstract")
 			allow, _ := cmd.Flags().GetBool("allow-no-abstract")
 			if allow && hardAbstract && cmd.Flags().Changed("require-abstract") {
@@ -97,6 +99,9 @@ DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘
 				return idErr
 			}
 			if idType != "" {
+				if replace {
+					return &paramError{msg: "--replace-metadata 仅适用于手动导入"}
+				}
 				if len(args) > 0 {
 					return &paramError{msg: "lib add: --" + idType + " 不接受位置参数"}
 				}
@@ -117,13 +122,13 @@ DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘
 				}
 				papers[i] = p
 			}
-			rows, err := st.UpsertPapers(papers)
+			rows, err := st.ImportPapers(papers, replace)
 			if err != nil {
 				return err
 			}
 			results := make([]libAddResult, len(rows))
 			for i, row := range rows {
-				results[i] = libAddResult{CiteKey: row.CiteKey, Title: papers[i].Title, Inserted: row.Inserted}
+				results[i] = libAddResult{Preserved: row.Preserved, CiteKey: row.CiteKey, Title: papers[i].Title, Inserted: row.Inserted}
 			}
 			return printJSON(struct {
 				Added  int            `json:"added"`
@@ -134,6 +139,7 @@ DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘
 	cmd.Flags().String("doi", "", "按 DOI 反查 CrossRef 并入库（与 <metadata.json> 二选一）")
 	cmd.Flags().String("pmid", "", "按 PMID 反查 PubMed 并入库（含摘要）")
 	cmd.Flags().String("arxiv", "", "按 arXiv ID 反查并入库")
+	cmd.Flags().Bool("replace-metadata", false, "手动导入时允许用 AI 摘要、较短作者列表覆盖原数据")
 	cmd.Flags().Bool("require-abstract", true, "摘要缺失时拒绝入库")
 	cmd.Flags().Bool("allow-no-abstract", false, "显式允许录入无摘要文献，不参与摘要评分")
 	return cmd

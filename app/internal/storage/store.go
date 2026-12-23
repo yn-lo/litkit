@@ -213,14 +213,20 @@ func ensureCiteKeyUnique(tx *sql.Tx) error {
 	return nil
 }
 
-// dedupKey 生成入库去重键：DOI > title+authors > paper_id 三级，命中同一键视为同一篇论文。
+// dedupKey 按 DOI、PMID、arXiv、题名与作者、内部 ID 的顺序生成唯一键。
 // 无 DOI 时把第一作者纳入键，避免「Editorial」这类通用标题把不同文献合并覆盖（FR-CACHE-02）。
 func dedupKey(p model.Paper) string {
 	if doi := strings.ToLower(strings.TrimSpace(p.DOI)); doi != "" {
 		return "doi:" + doi
 	}
+	if p.PMID != "" {
+		return "pmid:" + p.PMID
+	}
+	if p.ArXivID != "" {
+		return "arxiv:" + p.ArXivID
+	}
 	if title := textutil.NormalizeTitle(p.Title); title != "" {
-		if sig := authorSignature(p.Authors); sig != "" {
+		if sig := p.AuthorSignature(); sig != "" {
 			return "title:" + title + "|" + sig
 		}
 		return "title:" + title
@@ -228,67 +234,64 @@ func dedupKey(p model.Paper) string {
 	return "id:" + strings.ToLower(strings.TrimSpace(p.ID))
 }
 
-// authorSignature 返回第一作者的归一化签名（Family+Given，忽略大小写与空白）。
-func authorSignature(as []model.Author) string {
-	if len(as) == 0 {
-		return ""
-	}
-	return strings.ToLower(strings.Join(strings.Fields(as[0].Family+" "+as[0].Given), ""))
-}
+func ambiguousMatch(strong, weak int) bool { return strong > 1 || (strong == 0 && weak > 1) }
 
-// authorsCompatible 判断两条记录的作者是否可视为同一文献：
-// 任一方无作者时保持旧行为（允许补齐元数据），双方都有作者时必须一致。
-func authorsCompatible(existingJSON []byte, incoming []model.Author) bool {
-	if len(existingJSON) == 0 {
-		return true
-	}
-	var existing []model.Author
-	if err := json.Unmarshal(existingJSON, &existing); err != nil {
-		return true
-	}
-	es, is := authorSignature(existing), authorSignature(incoming)
-	return es == "" || is == "" || es == is
-}
-
-// findPaper 在写事务内按强标识、归一化标题回退匹配；冲突 DOI 不合并。
-// ponytail: 精确键未命中时 O(n) 扫描，适用于 ≤1 万条本地库；更大库升级为索引化标题键。
-func findPaper(tx *sql.Tx, p model.Paper) (id int64, citeKey string, err error) {
-	err = tx.QueryRow("SELECT id, cite_key FROM papers WHERE dedup_key = ?", dedupKey(p)).Scan(&id, &citeKey)
-	if !errors.Is(err, sql.ErrNoRows) {
-		return id, citeKey, err
-	}
-	rows, err := tx.Query("SELECT id, cite_key, title, paper_id, authors FROM papers WHERE ? = '' OR doi = '' OR doi = ?", p.DOI, p.DOI)
+// findPaper 同时检查三种标识符，防止题名键或旧版键先命中后掩盖冲突。
+func findPaper(tx *sql.Tx, p model.Paper) (int64, string, error) {
+	rows, err := tx.Query(`SELECT id,cite_key,title,paper_id,authors,doi,pmid,arxiv_id FROM papers
+ WHERE ?1='' OR doi='' OR doi=?1 OR doi LIKE 'http%' OR doi LIKE 'doi:%'
+ OR (?2<>'' AND pmid=?2) OR (?3<>'' AND arxiv_id=?3)`, p.DOI, p.PMID, p.ArXivID)
 	if err != nil {
 		return 0, "", err
 	}
 	defer func() { _ = rows.Close() }()
 	title := textutil.NormalizeTitle(p.Title)
-	matches := 0
+	var id int64
+	var key string
+	strong, weak := 0, 0
 	for rows.Next() {
-		var candidateID int64
-		var candidateKey, candidateTitle, paperID string
-		var candidateAuthors []byte
-		if err := rows.Scan(&candidateID, &candidateKey, &candidateTitle, &paperID, &candidateAuthors); err != nil {
+		var candidate model.Paper
+		var cid int64
+		var authors []byte
+		if err := rows.Scan(&cid, &candidate.CiteKey, &candidate.Title, &candidate.ID, &authors, &candidate.DOI, &candidate.PMID, &candidate.ArXivID); err != nil {
 			return 0, "", err
 		}
-		if p.ID != "" && p.ID == paperID && authorsCompatible(candidateAuthors, p.Authors) {
-			return candidateID, candidateKey, nil
+		candidate.NormalizeIdentifiers()
+		shared, conflict := candidate.CompareIdentifiers(p)
+		if conflict && !shared {
+			continue
 		}
-		if title != "" && title == textutil.NormalizeTitle(candidateTitle) && authorsCompatible(candidateAuthors, p.Authors) {
-			id, citeKey = candidateID, candidateKey
-			matches++
+		sameTitle := title != "" && title == textutil.NormalizeTitle(candidate.Title)
+		sameID := p.ID != "" && p.ID == candidate.ID
+		if !shared && (strong > 0 || (!sameTitle && !sameID)) {
+			continue
 		}
+		if err := json.Unmarshal(authors, &candidate.Authors); err != nil {
+			return 0, "", fmt.Errorf("storage: %s 作者数据损坏: %w", candidate.CiteKey, err)
+		}
+		if shared {
+			if conflict || p.ConflictingMetadata(candidate, sameTitle) {
+				return 0, "", fmt.Errorf("storage: 文献标识符或题名与作者冲突，请核对 %s", candidate.CiteKey)
+			}
+			strong++
+		} else {
+			if !p.CompatibleAuthor(candidate) {
+				continue
+			}
+			weak++
+		}
+		id, key = cid, candidate.CiteKey
 	}
 	if err := rows.Err(); err != nil {
 		return 0, "", err
 	}
-	if matches > 1 {
-		return 0, "", errors.New("storage: 标题匹配多个条目，请提供 DOI 明确身份")
+	if ambiguousMatch(strong, weak) {
+		return 0, "", errors.New("storage: 匹配多篇文献，请核对 DOI、PMID 或 arXiv ID")
 	}
-	if matches == 0 {
+	if key == "" {
 		return 0, "", sql.ErrNoRows
 	}
-	return id, citeKey, nil
+	return id, key, nil
 }
 
 // UpsertPaper 插入或更新一篇论文（FR-LIB-01/02/06）。
@@ -301,20 +304,20 @@ func (s *Store) UpsertPaper(p model.Paper) (string, bool, error) {
 		return "", false, fmt.Errorf("storage upsert begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	key, inserted, err := upsertPaper(tx, p)
+	result, err := upsertPaper(tx, p, false)
 	if err != nil {
 		return "", false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return "", false, fmt.Errorf("storage upsert commit: %w", err)
 	}
-	return key, inserted, nil
+	return result.CiteKey, result.Inserted, nil
 }
 
 // upsertPaper 在调用方事务内插入或更新一篇论文。
-func upsertPaper(tx *sql.Tx, p model.Paper) (string, bool, error) {
+func upsertPaper(tx *sql.Tx, p model.Paper, replace bool) (UpsertResult, error) {
 	// DOI 统一小写入库，保证 GetByDOI 大小写不敏感命中（与 dedupKey 归一化一致）。
-	p.DOI = strings.ToLower(strings.TrimSpace(p.DOI))
+	p.NormalizeIdentifiers()
 	if !p.HasAbstract() {
 		p.Abstract = ""
 	}
@@ -323,16 +326,16 @@ func upsertPaper(tx *sql.Tx, p model.Paper) (string, bool, error) {
 	now := time.Now().Format(time.RFC3339)
 	id, citeKey, err := findPaper(tx, p)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", false, fmt.Errorf("storage upsert select: %w", err)
+		return UpsertResult{}, fmt.Errorf("storage upsert select: %w", err)
 	}
 	authorsJSON, jerr := json.Marshal(p.Authors)
 	if jerr != nil {
-		return "", false, fmt.Errorf("storage upsert: marshal authors: %w", jerr)
+		return UpsertResult{}, fmt.Errorf("storage upsert: marshal authors: %w", jerr)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		citeKey, err = newCiteKey(tx)
 		if err != nil {
-			return "", false, err
+			return UpsertResult{}, err
 		}
 		_, err = tx.Exec(`INSERT INTO papers
 			(dedup_key, cite_key, doi, paper_id, title, authors, abstract, year, venue,
@@ -343,25 +346,15 @@ func upsertPaper(tx *sql.Tx, p model.Paper) (string, bool, error) {
 			p.Venue, p.Source, p.DocType, p.URL, p.PdfURL, p.PMID, p.ArXivID, p.Volume, p.Number, p.Pages,
 			p.Citations, now, p.Publisher, p.City, p.Institution, p.AccessDate, p.Language, p.AbstractSource, p.AuthorsSource, p.YearSource, p.PublishedDOI)
 		if err != nil {
-			return "", false, fmt.Errorf("storage upsert insert: %w", err)
+			return UpsertResult{}, fmt.Errorf("storage upsert insert: %w", err)
 		}
-		return citeKey, true, nil
+		return UpsertResult{CiteKey: citeKey, Inserted: true}, nil
 	}
 
-	// 使用合并后的身份生成键：题名更新时不能留下旧键，稀疏更新也不能降级 DOI。
-	identity := p
-	var oldDOI, oldTitle, oldID string
-	if err := tx.QueryRow("SELECT doi, title, paper_id FROM papers WHERE id = ?", id).Scan(&oldDOI, &oldTitle, &oldID); err != nil {
-		return "", false, fmt.Errorf("storage upsert identity: %w", err)
-	}
-	if identity.DOI == "" {
-		identity.DOI = oldDOI
-	}
-	if identity.Title == "" {
-		identity.Title = oldTitle
-	}
-	if identity.ID == "" {
-		identity.ID = oldID
+	result := UpsertResult{CiteKey: citeKey}
+	identity, err := preserveMetadata(tx, id, &p, replace, &result)
+	if err != nil {
+		return UpsertResult{}, err
 	}
 	key = dedupKey(identity)
 	// 缺失值保留原数据，保留原 citeKey 和引用关系。
@@ -388,7 +381,7 @@ func upsertPaper(tx *sql.Tx, p model.Paper) (string, bool, error) {
  published_doi=COALESCE(NULLIF(?,''),published_doi),
  citations=COALESCE(NULLIF(?, 0), citations), fetched_at=?
 		WHERE id=?`,
-		key, p.DOI, p.ID, p.Title, len(p.Authors), string(authorsJSON),
+		key, identity.DOI, p.ID, p.Title, len(p.Authors), string(authorsJSON),
 		p.Abstract, p.Year, p.Venue, p.Source,
 		p.DocType, p.URL, p.PdfURL, p.PMID, p.ArXivID,
 		p.Volume, p.Number, p.Pages,
@@ -396,19 +389,25 @@ func upsertPaper(tx *sql.Tx, p model.Paper) (string, bool, error) {
 		p.Abstract, p.AbstractSource, len(p.Authors), p.AuthorsSource, p.Year, p.YearSource, p.PublishedDOI,
 		p.Citations, now, id)
 	if err != nil {
-		return "", false, fmt.Errorf("storage upsert update: %w", err)
+		return UpsertResult{}, fmt.Errorf("storage upsert update: %w", err)
 	}
-	return citeKey, false, nil
+	return result, nil
 }
 
 // UpsertResult 返回每一行实际分配的引用键和新增状态。
 type UpsertResult struct {
-	CiteKey  string
-	Inserted bool
+	Preserved []string
+	CiteKey   string
+	Inserted  bool
 }
 
 // UpsertPapers 在一个事务内批量入库；任一篇失败则整批回滚。
 func (s *Store) UpsertPapers(papers []model.Paper) ([]UpsertResult, error) {
+	return s.ImportPapers(papers, false)
+}
+
+// ImportPapers 仅在手工导入显式确认后允许用 AI 摘要或较短作者列表替换已有数据。
+func (s *Store) ImportPapers(papers []model.Paper, replace bool) ([]UpsertResult, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("storage upsert batch begin: %w", err)
@@ -416,7 +415,7 @@ func (s *Store) UpsertPapers(papers []model.Paper) ([]UpsertResult, error) {
 	defer func() { _ = tx.Rollback() }()
 	results := make([]UpsertResult, len(papers))
 	for i, p := range papers {
-		results[i].CiteKey, results[i].Inserted, err = upsertPaper(tx, p)
+		results[i], err = upsertPaper(tx, p, replace)
 		if err != nil {
 			return nil, fmt.Errorf("storage upsert batch #%d: %w", i+1, err)
 		}
@@ -544,7 +543,12 @@ func (s *Store) GetByCiteKeys(keys []string) (found []model.Paper, miss []string
 
 // GetByDOI 按 DOI 取论文（大小写不敏感）；未命中返回 (nil, nil)。
 func (s *Store) GetByDOI(doi string) (*model.Paper, error) {
-	rows, err := s.db.Query("SELECT "+paperCols+" FROM papers WHERE doi = ? LIMIT 1", strings.ToLower(strings.TrimSpace(doi)))
+	doi = model.NormalizeDOI(doi)
+	if doi == "" {
+		return nil, nil
+	}
+	// 旧库可能存过解析器 URL。读取时兼容，不批量改写或合并旧记录。
+	rows, err := s.db.Query("SELECT "+paperCols+" FROM papers WHERE doi=? OR doi LIKE 'http%' OR doi LIKE 'doi:%'", doi)
 	if err != nil {
 		return nil, fmt.Errorf("storage get by doi: %w", err)
 	}
@@ -553,10 +557,18 @@ func (s *Store) GetByDOI(doi string) (*model.Paper, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(papers) == 0 {
-		return nil, nil
+	var found *model.Paper
+	for i := range papers {
+		if model.NormalizeDOI(papers[i].DOI) != doi {
+			continue
+		}
+		if found != nil {
+			return nil, fmt.Errorf("storage: DOI %s 对应多条记录，请使用 citeKey", doi)
+		}
+		found = &papers[i]
+		found.DOI = doi
 	}
-	return &papers[0], nil
+	return found, nil
 }
 
 // GetFulltext 按 cite_key 取回缓存的全文文本；未缓存返回空串（FR-FETCH-04）。
@@ -860,4 +872,49 @@ func (s *Store) SaveCitationScore(cs model.CitationScore) error {
 		return fmt.Errorf("storage save citation score: %w", err)
 	}
 	return nil
+}
+
+func preserveMetadata(tx *sql.Tx, id int64, p *model.Paper, replace bool, result *UpsertResult) (model.Paper, error) {
+	// 使用合并后的身份生成键：题名更新时不能留下旧键，稀疏更新也不能降级 DOI。
+	identity := *p
+	var old model.Paper
+	var oldAuthors []byte
+	if err := tx.QueryRow("SELECT doi, title, paper_id, pmid, arxiv_id, authors, abstract, abstract_source FROM papers WHERE id = ?", id).Scan(&old.DOI, &old.Title, &old.ID, &old.PMID, &old.ArXivID, &oldAuthors, &old.Abstract, &old.AbstractSource); err != nil {
+		return model.Paper{}, err
+	}
+	if err := json.Unmarshal(oldAuthors, &old.Authors); err != nil {
+		return model.Paper{}, err
+	}
+	if !replace {
+		if old.HasAbstract() && !strings.EqualFold(old.AbstractSource, "ai") && p.AbstractSource == "ai" && p.HasAbstract() {
+			result.Preserved = append(result.Preserved, "abstract")
+			p.Abstract = ""
+		}
+		if len(p.Authors) > 0 && len(old.Authors) > len(p.Authors) {
+			result.Preserved = append(result.Preserved, "authors")
+			p.Authors = nil
+		}
+	}
+	if len(p.Authors) == 0 {
+		identity.Authors = old.Authors
+	}
+	if identity.DOI == "" {
+		identity.DOI = model.NormalizeDOI(old.DOI)
+	}
+	if identity.PMID == "" {
+		identity.PMID = old.PMID
+	}
+	if identity.ArXivID == "" {
+		identity.ArXivID = old.ArXivID
+	}
+	if identity.Title == "" {
+		identity.Title = old.Title
+	}
+	if identity.DOI != "" || identity.PMID != "" || identity.ArXivID != "" {
+		p.ID = identity.ComputeID()
+	} else if p.ID == "" {
+		p.ID = old.ID
+	}
+	identity.ID = p.ID
+	return identity, nil
 }

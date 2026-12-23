@@ -19,6 +19,7 @@ const (
 
 // Options 一次多文件验证的聚合配置。
 type Options struct {
+	Aggregate      bool       // 多个章节合并为一篇稿件
 	Lang           string     // "zh" / "en"
 	Mode           Mode       // chapter / draft / final
 	PaperType      string     // review / empirical / qualitative / book / proposal（空=不过滤类型）
@@ -165,11 +166,16 @@ func Run(src *Source, spec *ManuscriptSpec, opts Options) FileReport {
 	opts.Skip = append(opts.Skip, spec.DisabledRules()...)
 	checkSrc := *src
 	checkSrc.Body = markdownTextForCheck(src.Body)
+	citations := src.CitationSource()
 	for _, rule := range AllRules() {
 		if rule.Check == nil || !ruleEnabled(rule, opts) {
 			continue
 		}
-		hits := rule.Check(&checkSrc, spec)
+		view := &checkSrc
+		if rule.ID == rulePlaceholder || rule.ID == "R5.2" || rule.ID == ruleDensity {
+			view = citations
+		}
+		hits := rule.Check(view, spec)
 		if rule.ID == "R1.5" && spec.needsAbstract(opts.Mode) && !hasAbstractHeading(checkSrc.Body) {
 			hits = append(hits, Violation{RuleID: rule.ID, Line: 1, Problem: "缺少摘要", Suggestion: "按 abstract 配置补写摘要节"})
 		}
@@ -220,12 +226,20 @@ func RunFiles(paths []string, spec *ManuscriptSpec, opts Options) (Report, error
 		opts.PaperType = spec.PaperType
 	}
 	report := Report{Files: []FileReport{}}
+	var chapters []*Source
 	for _, p := range paths {
 		src, err := parseSourceWithSpec(p, spec)
 		if err != nil {
 			return report, err
 		}
-		report.Files = append(report.Files, Run(src, spec, opts))
+		if opts.Aggregate {
+			chapters = append(chapters, src)
+		} else {
+			report.Files = append(report.Files, Run(src, spec, opts))
+		}
+	}
+	if len(chapters) > 0 {
+		report.Files = runChapters(chapters, spec, opts)
 	}
 	finishReport(&report, spec)
 	// M 类规则（无法自动判定）固定输出人工核对提示。
@@ -376,8 +390,7 @@ func loadSourcesForChecks(files []FileReport, spec *ManuscriptSpec) ([]*Source, 
 			return nil, err
 		}
 		// 查库/联网检查与纯规则使用同一 Markdown 保护口径，避免把示例代码误当真实引用。
-		src.Body = markdownTextForCheck(src.Body)
-		srcs = append(srcs, src)
+		srcs = append(srcs, src.CitationSource())
 	}
 	return srcs, nil
 }
@@ -452,4 +465,44 @@ func verifyReferences(ctx context.Context, report *Report, srcs []*Source, store
 		}
 	}
 	return nil
+}
+
+// runChapters 保留章节边界和原文件行号，全稿级提示归在首个文件。
+func runChapters(chapters []*Source, spec *ManuscriptSpec, opts Options) []FileReport {
+	var full Source
+	files := make([]FileReport, len(chapters))
+	offsets := make([]int, len(chapters))
+	for i, s := range chapters {
+		files[i] = FileReport{Path: s.Path, Violations: []Violation{}}
+		if i > 0 {
+			full.Lines = append(full.Lines, "")
+			full.citeLines = append(full.citeLines, "")
+			full.Body = append(full.Body, "")
+			full.bodyIdx = append(full.bodyIdx, len(full.Lines))
+		}
+		offsets[i] = len(full.Lines)
+		full.Lines = append(full.Lines, s.Lines...)
+		full.citeLines = append(full.citeLines, s.citeLines...)
+		full.Body = append(full.Body, s.Body...)
+		for _, n := range s.bodyIdx {
+			full.bodyIdx = append(full.bodyIdx, offsets[i]+n)
+		}
+		full.HasRefs = full.HasRefs || s.HasRefs
+		full.RefCount += s.RefCount
+	}
+	for _, v := range Run(&full, spec, opts).Violations {
+		i := len(files) - 1
+		for i > 0 && v.Line <= offsets[i] {
+			i--
+		}
+		v.Line -= offsets[i]
+		files[i].Violations = append(files[i].Violations, v)
+	}
+	return files
+}
+
+// IndexCitations 在引用存在性检查启用时同步本地索引，不触发模型请求。
+func IndexCitations(spec *ManuscriptSpec, opts Options) bool {
+	opts.Skip = append(opts.Skip, spec.DisabledRules()...)
+	return extraCheckEnabled(ruleCiteExists, opts)
 }

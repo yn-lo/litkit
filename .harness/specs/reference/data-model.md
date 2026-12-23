@@ -93,7 +93,7 @@ type SourceError struct {
 ## 3. 去重键优先级
 
 ```
-DOI（非空）> Title（归一化）> ID（source:externalId）
+DOI / PMID / arXiv ID 一致性校验 > 归一化题名与首位作者 > ID
 ```
 
 ## 4. 入库键与引用标识（internal/storage）
@@ -102,13 +102,13 @@ DOI（非空）> Title（归一化）> ID（source:externalId）
 
 ```
 dedup_key（入库唯一键，FR-LIB-01）：
-    DOI（小写，非空）> Title（小写）+ Authors（小写）> Paper.ID
+    DOI（规范化）> PMID > arXiv ID > 归一化题名 + 首位作者 > Paper.ID
 cite_key（引用标识，FR-LIB-06）：
     3 字母 a-zA-Z 唯一；入库自动分配；重复检索保持不变；AI 引用与引用标记唯一入口
 ```
 
 `paper_refs` 表记录引用标记（FR-LIB-07）：`(cite_key, sentence_hash, manuscript)` 唯一，
-同句重复引用幂等；`sentence_hash` 为引用句的 sha256 前缀指纹；`line` 记录在原文中的行号。
+同句重复引用幂等；`sentence_hash` 为引用句的 sha256 前缀指纹，行号由核验时的文稿位置计算。
 
 ```go
 // PaperRef 手稿引用标记

@@ -102,7 +102,9 @@ AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 				return &paramError{msg: fmt.Sprintf("verify: %v", err)}
 			}
 
+			aggregate, _ := cmd.Flags().GetBool("aggregate")
 			opts := lint.Options{
+				Aggregate:      aggregate,
 				Lang:           spec.Lang,
 				Mode:           mode,
 				PaperType:      spec.PaperType,
@@ -136,6 +138,8 @@ AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 			strict, _ := cmd.Flags().GetBool("strict")
 			if reportFlag == "citation-refs" && store != nil {
 				report.CitationRefs = runCitationRelevance(cmd.Context(), args, store, cfg, spec)
+			} else if store != nil && lint.IndexCitations(spec, opts) {
+				indexReferences(cmd.Context(), args, store, cfg, spec, nil, nil)
 			}
 			checkCoverage(&report, strict)
 
@@ -160,6 +164,7 @@ AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 	cmd.Flags().String("report", "json", "报告格式：json（默认）| citation-refs（引用评分）")
 	cmd.Flags().String("md", "", "人类可读报告输出路径（默认 WORK_DIR/outputs/verify-report.md，不能覆盖输入文稿）")
 	cmd.Flags().Bool("strict", false, "仅 pass 返回 0，需人工核验也返回 1")
+	cmd.Flags().Bool("aggregate", false, "按输入顺序将多份章节作为一篇稿件核验，保留文件行号")
 	cmd.Flags().Bool("no-md", false, "不生成人类可读 Markdown 报告")
 	return cmd
 }
@@ -224,17 +229,20 @@ func writeVerifyMarkdown(rep *lint.Report, spec *lint.ManuscriptSpec, mode lint.
 //
 // 在规则验证后额外执行，不产生 lint Violation，以独立报告形式输出。
 func runCitationRelevance(ctx context.Context, paths []string, store *storage.Store, cfg *config.Config, spec *lint.ManuscriptSpec) *lint.CitationRelevanceReport {
-	cr := &lint.CitationRelevanceReport{Enabled: false}
+	engine, vm := loadScoringEngine(store, cfg)
+	return indexReferences(ctx, paths, store, cfg, spec, engine, vm)
+}
 
+func loadScoringEngine(store *storage.Store, cfg *config.Config) (*core.ScorerEngine, *core.VerifierModels) {
 	// 加载 verifier_models.json
 	vmPath := filepath.Join(cfg.WorkDir, ".litkit", "verifier_models.json")
 	vm, err := core.LoadVerifierModels(vmPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "litkit: 加载 verifier_models.json 失败: %v（跳过引用评分）\n", err)
-		return cr
+		return nil, nil
 	}
 	if vm == nil {
-		return cr
+		return nil, nil
 	}
 
 	timeout := time.Duration(cfg.LLMTimeoutMS) * time.Millisecond
@@ -245,11 +253,18 @@ func runCitationRelevance(ctx context.Context, paths []string, store *storage.St
 	}
 	engine := core.NewScorerEngine(store, vm, cfg.LLMCredentials, timeout, proxy)
 	if engine.IsDisabled() {
-		return cr
+		return nil, nil
 	}
 
-	cr.Enabled = true
-	cr.Models = engine.EnabledModels()
+	return engine, vm
+}
+
+func indexReferences(ctx context.Context, paths []string, store *storage.Store, cfg *config.Config, spec *lint.ManuscriptSpec, engine *core.ScorerEngine, vm *core.VerifierModels) *lint.CitationRelevanceReport {
+	cr := &lint.CitationRelevanceReport{}
+	if engine != nil {
+		cr.Enabled = true
+		cr.Models = engine.EnabledModels()
+	}
 
 	for _, p := range paths {
 		// 与 verify 使用同一分段口径（封面裁剪/摘要保留），保证行号一致
@@ -260,7 +275,8 @@ func runCitationRelevance(ctx context.Context, paths []string, store *storage.St
 		}
 
 		// 提取引用句
-		body := src.BodyContent()
+		src = src.CitationSource()
+		body := strings.Join(src.Body, "\n")
 		lineNos := src.BodyLineNumbers()
 		refs := core.ExtractCiteSentences(body)
 		cr.Total += len(refs)
@@ -277,7 +293,9 @@ func runCitationRelevance(ctx context.Context, paths []string, store *storage.St
 				break
 			}
 			if paper == nil {
-				fmt.Fprintf(os.Stderr, "litkit: %s 引用 %s 未入库，跳过该引用\n", rel, r.CiteKey)
+				if engine != nil {
+					fmt.Fprintf(os.Stderr, "litkit: %s 引用 %s 未入库，跳过该引用\n", rel, r.CiteKey)
+				}
 				continue
 			}
 			papers[r.CiteKey] = paper
@@ -296,7 +314,9 @@ func runCitationRelevance(ctx context.Context, paths []string, store *storage.St
 			continue
 		}
 
-		scoreReferences(ctx, engine, vm, rel, lineNos, refs, papers, cr)
+		if engine != nil {
+			scoreReferences(ctx, engine, vm, rel, lineNos, refs, papers, cr)
+		}
 	}
 	cr.Unconfirmed = cr.Total - cr.Scored - cr.Skipped
 	return cr

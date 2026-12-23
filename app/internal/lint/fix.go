@@ -40,7 +40,7 @@ var (
 	fixYearRangeRe    = regexp.MustCompile(`(\d{4})年\s*[～~]\s*(\d{4})年`)                                               // 1988年～1998年 → 1988—1998年
 	fixHourRangeRe    = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*—\s*(\d+(?:\.\d+)?)\s*(小时|分钟|天|周)`)                      // 24—48小时 → 24～48小时
 	fixSlashUnitRe    = regexp.MustCompile(`(\d+(?:\.\d+)?\s*)([a-zA-Z℃°]+)\s*/\s*([a-zA-Z℃°]+)\s*/\s*([a-zA-Z℃°]+)`)  // 5 mg/kg/d → 5 mg/(kg·d)
-	protectedInlineRe = regexp.MustCompile("[`]+|\\]\\(|[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s<>\\[\\]]+|<[^>\\n]+>")
+	protectedInlineRe = regexp.MustCompile("[`]+|\\]\\(|[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s<>\\[\\]]+|</?[A-Za-z][A-Za-z0-9:-]*(?:\\s+[^<>\\n]*)?/?>|<!--[^\\n]*?-->")
 	linkDefinitionRe  = regexp.MustCompile(`^\s{0,3}\[[^\]]+\]:`)
 )
 
@@ -353,6 +353,9 @@ func maskInlineMarkdown(line string) (string, []string) {
 // markdownTextForCheck 用与修复相同的保护范围生成校验文本；受保护内容替换为空白，
 // 避免校验把 inline code、URL、HTML 或链接目标中的格式误报为可修违规。
 func markdownTextForCheck(body []string) []string {
+	if len(body) == 0 {
+		return nil
+	}
 	masked, restore := maskInlineMarkdown(strings.Join(body, "\n"))
 	for i := 0; i < len(restore); i += 2 {
 		masked = strings.ReplaceAll(masked, restore[i], " ")
@@ -377,11 +380,13 @@ func ApplyFixes(content string, spec *ManuscriptSpec, rules []Rule) (string, Fix
 	}
 	lines := strings.Split(content, "\n")
 	applied := map[string]int{}
-	protected := markdownCodeLines(lines)
-	for i, ln := range lines {
-		if linkDefinitionRe.MatchString(ln) {
-			protected[i] = true
-		}
+	src := sourceFromLines("", lines, spec)
+	protected := make([]bool, len(lines))
+	for i := range lines {
+		protected[i] = true
+	}
+	for _, n := range src.bodyIdx {
+		protected[n-1] = linkDefinitionRe.MatchString(lines[n-1])
 	}
 	for start := 0; start < len(lines); {
 		if protected[start] {

@@ -17,7 +17,8 @@ type Source struct {
 	HasRefs  bool     // 是否含参考文献段
 
 	// bodyIdx 记录 Body[i] 对应的原始行号（1 起），供规则定位违规行。
-	bodyIdx []int
+	citeLines []string // 含表格及封面，行号与原文对齐
+	bodyIdx   []int
 }
 
 var refEntry = regexp.MustCompile(`^(?:\[\d+\]|\d+[.、)])\s*\S`)
@@ -78,10 +79,14 @@ func parseSourceWithSpec(path string, spec *ManuscriptSpec) (*Source, error) {
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	lines := strings.Split(text, "\n")
 
+	return sourceFromLines(path, lines, spec), nil
+}
+
+func sourceFromLines(path string, lines []string, spec *ManuscriptSpec) *Source {
 	// 作用域收口：首个 section 标题行号（1 起），0=无 sections 或未命中
 	coverEnd := firstSectionLine(lines, spec)
 
-	src := &Source{Path: path, Lines: lines}
+	src := &Source{Path: path, Lines: lines, citeLines: make([]string, len(lines))}
 	codeLines := markdownCodeLines(lines)
 	inRefs := false
 	inAbstract := false
@@ -91,6 +96,10 @@ func parseSourceWithSpec(path string, spec *ManuscriptSpec) (*Source, error) {
 		if codeLines[i] {
 			continue
 		}
+		refsHeading := !inRefs && isRefsHeading(trimmed)
+		if !inRefs && !refsHeading {
+			src.citeLines[i] = ln
+		}
 		if isHeading(trimmed) {
 			_, _, text := headingLevel(trimmed)
 			inAbstract = isAbstractHeading(text)
@@ -99,7 +108,7 @@ func parseSourceWithSpec(path string, spec *ManuscriptSpec) (*Source, error) {
 			continue
 		}
 		// 参考文献标题：自此到文件末尾排除
-		if !inRefs && isRefsHeading(trimmed) {
+		if refsHeading {
 			inRefs = true
 			src.HasRefs = true
 			continue
@@ -117,7 +126,19 @@ func parseSourceWithSpec(path string, spec *ManuscriptSpec) (*Source, error) {
 		src.Body = append(src.Body, ln)
 		src.bodyIdx = append(src.bodyIdx, lineNo)
 	}
-	return src, nil
+	return src
+}
+
+func frontMatterLines(lines []string) int {
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
+		for j := 1; j < len(lines); j++ {
+			switch strings.TrimSpace(lines[j]) {
+			case "---", "...":
+				return j + 1
+			}
+		}
+	}
+	return 0
 }
 
 // markdownCodeLines 为验证和修复提供相同的代码块范围（含围栏行）。
@@ -125,10 +146,16 @@ func parseSourceWithSpec(path string, spec *ManuscriptSpec) (*Source, error) {
 func markdownCodeLines(lines []string) []bool {
 	const codeIndentWidth = 4
 	protected := make([]bool, len(lines))
+	for i, n := 0, frontMatterLines(lines); i < n; i++ {
+		protected[i] = true
+	}
 	var fence byte
 	fenceLen := 0
 	paragraph := false
 	for i, line := range lines {
+		if protected[i] {
+			continue
+		}
 		char, length, tail := markdownFence(line)
 		if fence != 0 {
 			protected[i] = true
@@ -197,4 +224,42 @@ func (s *Source) BodyContent() string {
 // BodyLineNumbers 返回 Body 各行对应的原始行号。
 func (s *Source) BodyLineNumbers() []int {
 	return s.bodyIdx
+}
+
+// CitationSource 只用于校验和索引引用，表格中的引用也须可解析。
+func (s *Source) CitationSource() *Source {
+	out := *s
+	if s.citeLines != nil {
+		out.Body = markdownTextForCheck(s.citeLines)
+		out.bodyIdx = make([]int, len(out.Body))
+		for i := range out.bodyIdx {
+			out.bodyIdx[i] = i + 1
+		}
+	} else {
+		out.Body = markdownTextForCheck(s.Body)
+	}
+	return &out
+}
+
+// SplitManuscript 保留原始字节。YAML 头部和已有参考文献不参与占位符渲染。
+func SplitManuscript(raw string) (prefix, body, refs string) {
+	lines := strings.Split(raw, "\n")
+	lines[0] = strings.TrimPrefix(lines[0], "\uFEFF")
+	protected := markdownCodeLines(lines)
+	front := frontMatterLines(lines)
+	start, end, pos := 0, len(raw), 0
+	for i, ln := range lines {
+		if i == 0 && strings.HasPrefix(raw, "\uFEFF") {
+			pos = len("\uFEFF")
+		}
+		if !protected[i] && isRefsHeading(strings.TrimSpace(ln)) {
+			end = pos
+			break
+		}
+		pos += len(ln) + 1
+		if i+1 == front {
+			start = min(pos, len(raw))
+		}
+	}
+	return raw[:start], raw[start:end], raw[end:]
 }

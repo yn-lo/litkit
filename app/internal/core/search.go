@@ -261,97 +261,68 @@ func (s *Searcher) searchOne(ctx context.Context, src sources.PaperSource, query
 	return sourceOpts.FilterYears(papers), nil
 }
 
-// dedupPapers 三级去重：DOI > 归一化标题 > ID（FR-SEARCH-02）。
+// dedupPapers 优先核对 DOI、PMID 和 arXiv，缺失时才按题名与首位作者回退。
 //
 // 合并时调用 mergePapers 取非空字段。
 func dedupPapers(papers []model.Paper) []model.Paper {
-	type slot struct {
-		idx int
-	}
-	byDOI := make(map[string]slot)
-	byTitle := make(map[string]slot)
-	byID := make(map[string]slot)
 	out := make([]model.Paper, 0, len(papers))
-
-	mergeInto := func(idx int, p model.Paper) {
-		out[idx] = mergePapers(out[idx], p)
-		// 合并后更新索引键，避免漏掉新出现的更强键
-		if p.DOI != "" {
-			byDOI[p.DOI] = slot{idx}
-		}
-		tk := textutil.NormalizeTitle(p.Title)
-		if tk != "" {
-			byTitle[tk] = slot{idx}
-		}
-		if p.ID != "" {
-			byID[p.ID] = slot{idx}
-		}
+	type fieldKey struct {
+		field int
+		value string
 	}
-
+	index := map[fieldKey][]int{}
 	for _, p := range papers {
 		p.SetFieldSources()
-		p.DOI = strings.ToLower(strings.TrimSpace(p.DOI))
+		p.NormalizeIdentifiers()
 		if p.ID == "" {
 			p.ID = p.ComputeID()
 		}
-		// 1. DOI
-		if p.DOI != "" {
-			if s, ok := byDOI[p.DOI]; ok {
-				mergeInto(s.idx, p)
+		keys := []string{p.DOI, p.PMID, p.ArXivID, textutil.NormalizeTitle(p.Title), p.ID}
+		strong, weak := -1, -1
+		ambiguous, blocked := false, false
+		for j, v := range keys {
+			if v == "" {
 				continue
 			}
-		}
-		// 2. 归一化标题（无 DOI 时）：作者须相容，避免「Editorial」等通用标题
-		//    把不同论文合并后互相污染摘要/作者（与 storage 去重口径一致，FR-CACHE-02）
-		tk := textutil.NormalizeTitle(p.Title)
-		if tk != "" {
-			if s, ok := byTitle[tk]; ok && !conflictingDOI(out[s.idx], p) &&
-				authorsCompatible(out[s.idx].Authors, p.Authors) {
-				mergeInto(s.idx, p)
-				continue
+			for _, idx := range index[fieldKey{j, v}] {
+				other := out[idx]
+				shared, conflict := p.CompareIdentifiers(other)
+				switch {
+				case shared:
+					if conflict || ambiguousIdentity(p, other, strong, idx) {
+						blocked = true
+					}
+					strong = idx
+				case !conflict && p.CompatibleAuthor(other):
+					if weak >= 0 && weak != idx {
+						ambiguous = true
+					}
+					weak = idx
+				}
 			}
 		}
-		// 3. ID（标题派生的 ID 同样需要作者相容，防止同名不同文合并）
-		if p.ID != "" {
-			if s, ok := byID[p.ID]; ok && !conflictingDOI(out[s.idx], p) &&
-				authorsCompatible(out[s.idx].Authors, p.Authors) {
-				mergeInto(s.idx, p)
-				continue
+		idx := strong
+		if idx < 0 && !ambiguous {
+			idx = weak
+		}
+		if blocked || idx < 0 {
+			idx = len(out)
+			out = append(out, p)
+		} else {
+			out[idx] = mergePapers(out[idx], p)
+		}
+		for j, v := range keys {
+			if v != "" {
+				key := fieldKey{j, v}
+				index[key] = append(index[key], idx)
 			}
-		}
-		// 新条目
-		idx := len(out)
-		out = append(out, p)
-		if p.DOI != "" {
-			byDOI[p.DOI] = slot{idx}
-		}
-		if tk != "" {
-			byTitle[tk] = slot{idx}
-		}
-		if p.ID != "" {
-			byID[p.ID] = slot{idx}
 		}
 	}
 	return out
 }
 
-func conflictingDOI(a, b model.Paper) bool {
-	return a.DOI != "" && b.DOI != "" && a.DOI != b.DOI
-}
-
-// authorsCompatible 判断两篇候选是否可能为同一文献：任一方无第一作者时允许合并
-// （便于补齐元数据），双方都有第一作者时签名必须一致。
-func authorsCompatible(a, b []model.Author) bool {
-	sa, sb := firstAuthorSignature(a), firstAuthorSignature(b)
-	return sa == "" || sb == "" || sa == sb
-}
-
-// firstAuthorSignature 返回第一作者的归一化签名（Family+Given，忽略大小写与空白）。
-func firstAuthorSignature(as []model.Author) string {
-	if len(as) == 0 {
-		return ""
-	}
-	return strings.ToLower(strings.Join(strings.Fields(as[0].Family+" "+as[0].Given), ""))
+func ambiguousIdentity(p, other model.Paper, matched, idx int) bool {
+	return (matched >= 0 && matched != idx) || p.ConflictingMetadata(other, textutil.NormalizeTitle(p.Title) == textutil.NormalizeTitle(other.Title))
 }
 
 // mergePapers 合并两篇同源/异源论文：取非空字段；冲突时保留已有值。
@@ -360,7 +331,7 @@ func firstAuthorSignature(as []model.Author) string {
 //
 //nolint:gocyclo // 字段逐一合并，圈复杂度结构性偏高（ponytail: 上限 30，重构不增益可读性）
 func mergePapers(existing, incoming model.Paper) model.Paper {
-	if !existing.HasAbstract() && incoming.HasAbstract() {
+	if incoming.HasAbstract() && (!existing.HasAbstract() || (existing.AbstractSource == "ai" && incoming.AbstractSource != "ai")) {
 		existing.Abstract = incoming.Abstract
 		existing.AbstractSource = incoming.AbstractSource
 	}
@@ -398,7 +369,7 @@ func mergePapers(existing, incoming model.Paper) model.Paper {
 	if existing.Source == "" {
 		existing.Source = incoming.Source
 	}
-	if len(existing.Authors) == 0 && len(incoming.Authors) > 0 {
+	if len(incoming.Authors) > len(existing.Authors) && existing.CompatibleAuthor(incoming) {
 		existing.Authors = incoming.Authors
 		existing.AuthorsSource = incoming.AuthorsSource
 	}

@@ -61,12 +61,14 @@ const (
 	percent          = 100.0
 
 	// 高频规则 ID（goconst）
-	ruleR17        = "R1.7"
-	ruleR21        = "R2.1"
-	ruleCiteExists = "R5.6" // 引用存在性校验（[@citeKey] 须在本地库中）
-	ruleRetracted  = "R5.7" // 撤稿状态校验（联网查 Crossref updated-by，R5.7）
-	ruleCurrency   = "R5.8" // 引用时效（文献跨度过大）
-	ruleSelfCite   = "R5.9" // 自引比例上限
+	ruleR17         = "R1.7"
+	ruleR21         = "R2.1"
+	rulePlaceholder = "R5.1"
+	ruleDensity     = "R5.3"
+	ruleCiteExists  = "R5.6" // 引用存在性校验（[@citeKey] 须在本地库中）
+	ruleRetracted   = "R5.7" // 撤稿状态校验（联网查 Crossref updated-by，R5.7）
+	ruleCurrency    = "R5.8" // 引用时效（文献跨度过大）
+	ruleSelfCite    = "R5.9" // 自引比例上限
 
 	// 行文质量微规则 ID（final 模式，借鉴 academic-paper writing_quality_check）
 	ruleR43  = "R4.3"  // 破折号滥用
@@ -149,7 +151,7 @@ var (
 	headingNumRe    = regexp.MustCompile(`^(\d+(?:\.\d+)*)`)                                                                // 标题编号
 	headingEndRe    = regexp.MustCompile(`[。，、；：！？.]$`)                                                                     // 标题末尾标点
 	boldRe          = regexp.MustCompile(`\*\*[^*]+\*\*`)                                                                   // 加粗
-	pValueRe        = regexp.MustCompile(`([Pp])\s*(=|<=|>=|<|>|≤|≥)\s*(0?\.\d+)`)                                          // P 值
+	pValueRe        = regexp.MustCompile(`\b([Pp])\s*(=|<=|>=|<|>|≤|≥)\s*(0?\.\d+)`)                                        // P 值
 	halfWidthRe     = regexp.MustCompile(`[\x{4e00}-\x{9fff}][,.;:?!]`)                                                     // 中文后半角标点
 	hanRe           = regexp.MustCompile(`[\x{4e00}-\x{9fff}]`)                                                             // 是否存在汉字
 	halfParenRe     = regexp.MustCompile(`\([^()]*[\x{4e00}-\x{9fff}][^()]*\)|[\x{4e00}-\x{9fff}]\(|\)[\x{4e00}-\x{9fff}]`) // 中文语境半角括号（R3.5）
@@ -1162,14 +1164,19 @@ func checkR34(src *Source, _ *ManuscriptSpec) []Violation {
 
 // checkR51 引用占位符：(Author, 2024) 与 [数字] 违规（参考文献段已排除）。
 func checkR51(src *Source, spec *ManuscriptSpec) []Violation {
-	if spec.CitationMode == CitationModeEndnote {
-		return nil
-	}
 	var vs []Violation
 	for i, ln := range src.Body {
+		for _, m := range citeRe.FindAllStringSubmatch(ln, -1) {
+			if textutil.MalformedCitation(m[1]) {
+				vs = append(vs, Violation{RuleID: rulePlaceholder, Line: src.bodyIdx[i], Problem: "引用占位符含空项 " + m[0], Suggestion: "补全引用标识符或删除空项"})
+			}
+		}
+		if spec.CitationMode == CitationModeEndnote {
+			continue
+		}
 		if apaPlaceholder.MatchString(ln) || numCiteRe.MatchString(ln) {
 			vs = append(vs, Violation{
-				RuleID:     "R5.1",
+				RuleID:     rulePlaceholder,
 				Line:       src.bodyIdx[i],
 				Problem:    "检测到非规范引用占位符",
 				Suggestion: "改用 [@citeKey] 占位符",
@@ -1816,7 +1823,7 @@ func checkR53(src *Source, spec *ManuscriptSpec) []Violation {
 			n := len(citeRe.FindAllString(m, -1))
 			if n > limit {
 				vs = append(vs, Violation{
-					RuleID:     "R5.3",
+					RuleID:     ruleDensity,
 					Line:       src.bodyIdx[i],
 					Problem:    fmt.Sprintf("连续 %d 个引用聚集出现（超过 %d）", n, limit),
 					Suggestion: "引用应分散到对应论述处，避免连续堆叠",
@@ -1838,7 +1845,7 @@ func checkR53(src *Source, spec *ManuscriptSpec) []Violation {
 	lo, hi := spec.Citation.Count[0], spec.Citation.Count[1]
 	if total < lo || total > hi {
 		vs = append(vs, Violation{
-			RuleID:     "R5.3",
+			RuleID:     ruleDensity,
 			Problem:    fmt.Sprintf("全文引用 %d 篇，不在 %d-%d 区间", total, lo, hi),
 			Suggestion: "调整引用数量",
 		})
@@ -2040,9 +2047,9 @@ func AllRules() []Rule {
 		{ID: ruleR48, Name: "分号过密", Category: CatStyle, Langs: []string{"zh", "en"}, Types: nil, Method: MethodS, From: ModeFinal, Check: checkR48},
 		{ID: ruleR49, Name: "摘要禁引用", Category: CatStyle, Langs: []string{"zh", "en"}, Types: nil, Method: MethodS, From: ModeFinal, Check: checkR49},
 		{ID: ruleR410, Name: "重复句段", Category: CatStyle, Langs: []string{"zh", "en"}, Types: nil, Method: MethodS, From: ModeFinal, Check: checkR410},
-		{ID: "R5.1", Name: "引用占位符", Category: CatCitation, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR51},
+		{ID: rulePlaceholder, Name: "引用占位符", Category: CatCitation, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR51},
 		{ID: "R5.2", Name: "待引证占位符", Category: CatCitation, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeFinal, Check: checkR52},
-		{ID: "R5.3", Name: "引用密度", Category: CatCitation, Langs: []string{"zh", "en"}, Types: nil, Method: MethodS, From: ModeFinal, Check: checkR53},
+		{ID: ruleDensity, Name: "引用密度", Category: CatCitation, Langs: []string{"zh", "en"}, Types: nil, Method: MethodS, From: ModeFinal, Check: checkR53},
 		{ID: "R5.4", Name: "待办标记", Category: CatCitation, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR54},
 		{ID: ruleCiteExists, Name: "引用存在性", Category: CatCitation, Langs: []string{"zh", "en"}, Method: MethodA, From: ModeDraft},
 		{ID: ruleRetracted, Name: "撤稿状态", Category: CatCitation, Langs: []string{"zh", "en"}, Method: MethodA, From: ModeDraft},

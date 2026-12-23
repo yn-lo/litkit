@@ -304,7 +304,7 @@ func TestReviewStrictUnresolved(t *testing.T) {
 
 func TestReviewAISummarySkipped(t *testing.T) {
 	cfg, st, path, key := round2ScoringFixture(t)
-	if _, _, err := st.UpsertPaper(model.Paper{Title: "Study", DOI: "10.1/probe", Abstract: "Generated", AbstractSource: "ai"}); err != nil {
+	if _, err := st.ImportPapers([]model.Paper{{Title: "Study", DOI: "10.1/probe", Abstract: "Generated", AbstractSource: "ai"}}, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte("Claim [@"+key+"]."), 0o600); err != nil {

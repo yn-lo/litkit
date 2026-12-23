@@ -38,6 +38,8 @@ litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**�
 - 手动录入的 `abstractSource` 可为 `original`（原摘要）、`manual`（人工整理，默认）或 `ai`（AI 生成）。无摘要或标为 `ai` 的文献跳过引用评分。`lib get` 可核对来源和上游提供的正式版 DOI。
 - `search --record query.json` 另存检索条件和结果，文件须不存在。`--no-store` 仍可单独使用。
 - `verify --strict` 将人工复核也视为未通过。`manuscript --strict` 遇到未解析引用时不写排版产物。两种情况均返回退出码 1。可用全局 `--json-errors` 获取结构化命令错误。
+- 同稿多章用 `litkit verify manuscript/*.md --aggregate --mode final --strict`，核对文件顺序。先用 `litkit fix draft.md --dry-run` 预览，再用 `--backup` 备份并写回。已有 `.bak` 会阻止覆盖。
+- `manuscript --clusters` 列出逐处引用。已有文末列表时用 `--keep-references` 保留并手工核对编号。`export --keys Aaa,Bbb --strict` 避免部分导出，跨项目应传完整元数据。
 
 ## 检索源
 

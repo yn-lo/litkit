@@ -18,9 +18,10 @@ import (
 
 // exportOutput 导出结果。
 type exportOutput struct {
-	Format  string `json:"format"`
-	Count   int    `json:"count"`
-	Content string `json:"content"`
+	Missing []string `json:"missing,omitempty"`
+	Format  string   `json:"format"`
+	Count   int      `json:"count"`
+	Content string   `json:"content"`
 }
 
 // newExportCmd 构造 `litkit export [papers.json | -] [--keys | --all]`。
@@ -48,11 +49,18 @@ text 格式由 CSL 引擎渲染（默认取项目 citation.style，无项目时 
 				return &paramError{msg: fmt.Sprintf("未知导出格式 %q（支持 bibtex|ris|text）", format)}
 			}
 
-			papers, err := exportPapers(d, args, keysFlag, allFlag)
+			strict, _ := cmd.Flags().GetBool("strict")
+			papers, missing, err := exportPapers(d, args, keysFlag, allFlag)
 			if err != nil {
 				return err
 			}
 
+			if strict && len(missing) > 0 {
+				if err := printJSON(exportOutput{Format: format, Missing: missing}); err != nil {
+					return err
+				}
+				return &exitError{code: 1}
+			}
 			var content string
 			switch format {
 			case "bibtex":
@@ -69,7 +77,7 @@ text 格式由 CSL 引擎渲染（默认取项目 citation.style，无项目时 
 					return err
 				}
 			}
-			return printJSON(exportOutput{Format: format, Count: len(papers), Content: content})
+			return printJSON(exportOutput{Format: format, Missing: missing, Count: len(papers), Content: content})
 		},
 	}
 	cmd.Flags().String("type", "", "选择文本导出的项目论文类型")
@@ -77,66 +85,80 @@ text 格式由 CSL 引擎渲染（默认取项目 citation.style，无项目时 
 	cmd.Flags().StringP("format", "f", "bibtex", "导出格式 bibtex|ris|text")
 	cmd.Flags().StringP("style", "s", "", "引用样式（text 格式用）：gb7714-2025|apa|ieee 或 .csl 路径")
 	cmd.Flags().String("keys", "", "从本地文献库按 citeKey 导出（逗号分隔）")
+	cmd.Flags().Bool("strict", false, "--keys 缺失任一文献时列出 missing，退出 1 且不导出部分结果")
 	cmd.Flags().Bool("all", false, "从本地文献库导出全部条目")
 	return cmd
 }
 
 // exportPapers 解析导出数据源：库内 citeKey / 全库 / JSON 文件（或 stdin）。
 // 三者互斥；未指定任一来源返回参数错误（退出码 2）。
-func exportPapers(d *deps, args []string, keysFlag string, allFlag bool) ([]model.Paper, error) {
+func exportPapers(d *deps, args []string, keysFlag string, allFlag bool) ([]model.Paper, []string, error) {
 	keys := splitCSV(keysFlag)
 	if allFlag || len(keys) > 0 {
 		if len(args) > 0 {
-			return nil, &paramError{msg: "export: --keys/--all 不接受位置参数"}
+			return nil, nil, &paramError{msg: "export: --keys/--all 不接受位置参数"}
 		}
 		if allFlag && len(keys) > 0 {
-			return nil, &paramError{msg: "export: --keys 与 --all 只能指定一个"}
+			return nil, nil, &paramError{msg: "export: --keys 与 --all 只能指定一个"}
 		}
 		st, err := d.OpenStore()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if allFlag {
-			return st.AllPapers()
+			ps, err := st.AllPapers()
+			return ps, nil, err
 		}
 		found, miss, err := st.GetByCiteKeys(keys)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(miss) > 0 {
 			fmt.Fprintf(os.Stderr, "litkit: export: 库中未找到 citeKey %v（已跳过）\n", miss)
 		}
-		return found, nil
+		return found, miss, nil
 	}
 	if len(args) != 1 {
-		return nil, &paramError{msg: "export 需要 <papers.json | -> 或 --keys/--all"}
+		return nil, nil, &paramError{msg: "export 需要 <papers.json | -> 或 --keys/--all"}
 	}
-	return readPapersFile(args[0])
+	ps, err := readPapersFile(d, args[0])
+	return ps, nil, err
 }
 
 // readPapersFile 读取 papers.json：兼容裸数组与 {"papers": [...]} 两种形态。
 // 兼容 Windows 工具常见的 UTF-8 BOM 前缀。
-func readPapersFile(path string) ([]model.Paper, error) {
+func readPapersFile(d *deps, path string) ([]model.Paper, error) {
 	data, err := readInputTrimBOM(path)
 	if err != nil {
 		return nil, fmt.Errorf("export: 读取 %s 失败: %w", path, err)
 	}
-	var papers []model.Paper
-	if err := json.Unmarshal(data, &papers); err == nil {
-		return dedupPapers(papers), nil
+	type entry struct {
+		model.Paper
+		First *string `json:"firstAuthor"`
 	}
-	var wrapper struct {
-		Papers []model.Paper `json:"papers"`
+	var entries []entry
+	if err := json.Unmarshal(data, &entries); err != nil || entries == nil {
+		var wrapper struct {
+			Papers []entry `json:"papers"`
+		}
+		if err := json.Unmarshal(data, &wrapper); err != nil || wrapper.Papers == nil {
+			return nil, fmt.Errorf("export: 解析 %s 失败（期望 []Paper 或 {\"papers\":[...]}，单个对象请用数组包裹）", path)
+		}
+		entries = wrapper.Papers
 	}
-	if err := json.Unmarshal(data, &wrapper); err != nil {
-		return nil, fmt.Errorf("export: 解析 %s 失败（期望 []Paper 或 {\"papers\":[...]}）: %w", path, err)
+	papers := make([]model.Paper, 0, len(entries))
+	for _, item := range entries {
+		p := item.Paper
+		if item.First != nil && len(p.Authors) == 0 {
+			p, err = completeSummary(d, p, *item.First)
+			if err != nil {
+				return nil, err
+			}
+
+		}
+		papers = append(papers, p)
 	}
-	// 单个 Paper 对象也能反序列化成空 wrapper（未知字段被忽略）；
-	// nil 说明输入里没有 papers 数组，直接报错而不是静默导出 0 条。
-	if wrapper.Papers == nil {
-		return nil, fmt.Errorf("export: 解析 %s 失败（期望 []Paper 或 {\"papers\":[...]}，单个对象请用数组包裹）", path)
-	}
-	return dedupPapers(wrapper.Papers), nil
+	return dedupPapers(papers), nil
 }
 
 // dedupPapers 按 citeKey 去重（不区分大小写，保留首次出现），空 citeKey 不参与去重。
@@ -154,4 +176,22 @@ func dedupPapers(ps []model.Paper) []model.Paper {
 		}
 	}
 	return out
+}
+
+func completeSummary(d *deps, p model.Paper, first string) (model.Paper, error) {
+	if p.CiteKey == "" || p.Title == "" {
+		return model.Paper{}, &paramError{msg: "export: 精简输入缺少可核对的 citeKey 或题名，请提供 --full 输出"}
+	}
+	st, err := d.OpenStore()
+	if err != nil {
+		return model.Paper{}, err
+	}
+	full, err := st.GetByCiteKey(p.CiteKey)
+	if err != nil {
+		return model.Paper{}, err
+	}
+	if full == nil || full.Title != p.Title || full.FirstAuthor() != first || full.Year != p.Year || full.Abstract != p.Abstract || full.Venue != p.Venue || (p.DOI != "" && model.NormalizeDOI(p.DOI) != full.DOI) {
+		return model.Paper{}, &paramError{msg: fmt.Sprintf("export: %s 与当前文献库不匹配，请提供原项目 --full 输出", p.CiteKey)}
+	}
+	return *full, nil
 }

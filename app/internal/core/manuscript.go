@@ -42,8 +42,17 @@ type Fetcher interface {
 	Fetch(ctx context.Context, idType, identifier string) (*model.Paper, error)
 }
 
+// CitationCluster 用正文 UTF-8 字节偏移区分同一文献在不同位置的组合。
+type CitationCluster struct {
+	Start  int      `json:"start"`
+	End    int      `json:"end"`
+	Tokens []string `json:"tokens"`
+	Mark   string   `json:"mark"`
+}
+
 // ManuscriptResult 手稿处理产物。
 type ManuscriptResult struct {
+	Clusters     []CitationCluster
 	Text         string            // 占位符替换后的正文
 	CitationMap  map[string]string // token（原文写法）→ 正文引用标记，如 "[1]" 或 "(Vaswani, 2017)"
 	Papers       []model.Paper     // 按首次出现顺序、去重后的论文（第 i 篇引用编号 = i+1）
@@ -108,7 +117,13 @@ func ResolveWithOptions(ctx context.Context, store PaperStore, fetcher Fetcher, 
 		if insideCodeRange(protected, m[0], m[1]) {
 			continue
 		}
-		tokens := textutil.CitationTokens(src[m[2]:m[3]])
+		inner := src[m[2]:m[3]]
+		if textutil.MalformedCitation(inner) {
+			raw := src[m[0]:m[1]]
+			items = append(items, ResolvedItem{Start: m[0], End: m[1], Token: raw, Raw: raw, PaperIndex: -1})
+			continue
+		}
+		tokens := textutil.CitationTokens(inner)
 		start := m[0]
 		for _, token := range tokens {
 			raw := src[m[0]:m[1]]
@@ -137,7 +152,7 @@ func ResolveWithOptions(ctx context.Context, store PaperStore, fetcher Fetcher, 
 		m := &res.Items[i]
 		token := m.Token
 		r, ok := resolved[token]
-		if !ok {
+		if !ok && m.PaperIndex != -1 {
 			r.paper, r.err = resolvePaper(ctx, store, fetcher, token, allowNoAbstract)
 			resolved[token] = r
 		}
@@ -219,9 +234,14 @@ func FormatManuscript(res *ResolvedManuscript, style *csl.Style) (*ManuscriptRes
 		mark := first.Raw
 		if first.PaperIndex >= 0 {
 			mark, marks = marks[0], marks[1:]
+			cluster := CitationCluster{Start: b.Len(), End: b.Len() + len(mark), Mark: mark}
 			for _, it := range group {
-				out.CitationMap[it.Token] = mark
+				cluster.Tokens = append(cluster.Tokens, it.Token)
+				if _, ok := out.CitationMap[it.Token]; !ok || len(group) == 1 {
+					out.CitationMap[it.Token] = mark
+				}
 			}
+			out.Clusters = append(out.Clusters, cluster)
 		}
 		start := b.Len()
 		b.WriteString(mark)
