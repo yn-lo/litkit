@@ -68,7 +68,7 @@ owner: litkit-core
 | 任务 | 对应 FR |
 |---|---|
 | internal/lint：ManuscriptSpec 解析/校验、`.litkit/` 生成、写作要求与偏好（spec YAML 字段） | FR-LINT-01/07/10 |
-| templates/：manuscript-spec.yaml（含写作要求与偏好）、verifier_models.json、AGENTS.md（使用地图）、skills/（litkit / academic-style / manuscript-format） | FR-LINT-01/06/10 |
+| templates/：manuscript-spec.yaml（含写作要求与偏好）、verifier_models.json、AGENTS.md（使用地图）、skills/（litkit / academic-style / manuscript-format / citation-audit / observational-study） | FR-LINT-01/06/10 |
 | `litkit init`：--type review/empirical/qualitative/book/proposal（preset 阈值）、--lang zh/en、--journal NAME（目标期刊）、--force | FR-LINT-01/09 |
 | zh 规则集实现（全半角/引号/句式冗余/的地得/AI 痕迹） | FR-LINT-02/04 |
 | en 规则集实现（语法/时态/冠词/措辞/AI 痕迹） | FR-LINT-03/04 |
@@ -78,10 +78,9 @@ owner: litkit-core
 > 已落地（M4 一期后段）：verify 规则函数注册表（A/S/M 分类执行，规则单套按 langs x types 过滤）；
 > 纯函数 lint.Run() 无 IO，CLI 薄壳；模式递增 chapter→draft→final；Markdown 分段排除代码块/参考文献/表格。
 >
-> **设计收敛（原计划已废弃）**：`rules.md` / `checklist.md` 独立文件、AGENTS.md 渲染撰写段
-> （`RenderWritingRules`）、`--refresh` 三者均未实现且不再需要——规则由 `litkit rules` 查询，
-> M 类人工项由 `verify` 的 `manualChecklist` 字段输出，撰写规定以 `manuscript-spec.yaml` 字段为
-> 单一事实源（AGENTS.md 仅是引用它的地图），故不存在需要重新渲染同步的下游产物。
+> 用 `litkit rules` 查询规则，人工检查项见 `verify` 的 `manualChecklist`。
+> `manuscript-spec.yaml` 顶部保留十条写作规定，字段定义生效配置。`AGENTS.md` 仅作导航。
+> `litkit init --refresh --dry-run` 预览模板更新，去掉 `--dry-run` 执行刷新。
 
 **产出**：`litkit init` 在宿主项目生成 `.litkit/` + `.agents/skills/`（事前指导）；`litkit verify` 输出三要素 issues（事后兜底）。
 

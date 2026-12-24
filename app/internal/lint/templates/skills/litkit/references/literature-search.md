@@ -1,81 +1,33 @@
-# 文献检索
+# 文献检索与入库
 
-## 检索命令
+**先确定要核实的论断。** 已知 citeKey 时用 `litkit lib get Kxq Abc` 取所需条目的元数据和摘要。只有题名或作者时先用 `litkit lib search "<关键词>"` 查本地库。
 
-```bash
-litkit search "<英文关键词>" [选项]
-litkit search "<中文关键词>" -s crossref,doaj     # 中文文献
-```
-
-## 选项
-
-| 选项 | 默认值 | 说明 |
-|---|---|---|
-| `-s, --sources` | 默认参与检索的源 | 源过滤（逗号分隔；默认源受 `.env` 白名单/排除控制） |
-| `-n, --max-results` | `5` | 每源检索条数 |
-| `--mode` | `tiab` | 检索等级：tiab（题目+摘要+关键词）/ full（全文） |
-| `--years` | `3` | 最近 N 年 |
-| `--since` | - | 起始年份（优先于 --years） |
-| `-y, --year` | - | 精确单年过滤 |
-| `--record PATH` | 关 | 保存检索条件和结果到新 JSON 文件 |
-| `--allow-no-abstract` | 关 | 保留并允许缺摘要入库，不能与 `--keep-no-abstract` 同用 |
-| `--keep-no-abstract` | 关 | 保留无摘要论文（默认过滤） |
-| `--exclude` | - | 排除词（标题/摘要命中即剔除，先排除后入库） |
-| `--no-store` | 关 | 探索模式：只检索不入库（citeKey 为空） |
-| `--full` | 关 | 输出完整元数据与完整错误 |
-
-## 输出字段
-
-默认精简视图：`citeKey` / `title` / `firstAuthor` / `year` / `venue` / `docType` / `citations` / `abstract`。
-`venue` + `docType` 用于区分顶刊论文与预印本；`citations` 是证据分量参考。
-`filteredNoAbstract` 表示因无摘要被剔除的条数——`total=0` 且该字段 >0 时不是检索失败。
-
-## 默认源配置
-
-`.env` 可收窄未显式 `-s` 时的检索范围（`-s` 一旦指定则完全覆盖）：
-
-```dotenv
-LITKIT_SEARCH_SOURCES=pubmed,openalex,semantic_scholar   # 白名单，留空=默认参与检索的源
-LITKIT_SEARCH_EXCLUDE_SOURCES=crossref,doaj              # 排除源
-```
-
-未知源名会告警并忽略；过滤后无可用源则报错。`litkit sources` 的 `enabled` 反映该配置。
-`biorxiv` / `medrxiv` 无关键词检索端点（只能拉最近批次本地过滤），默认不参与检索，需 `-s` 显式指定。
-
-## 检索策略
-
-- **英文源用英文关键词**（arxiv/pubmed/openalex/semantic_scholar 均为英文语料）
-- **中文文献**：`-s crossref,doaj` + 中文关键词（命中中文学报/中文 OA 期刊的标题与摘要）
-- 多词检索按词项 AND 组合（不必写成短语）；已含引号/布尔语法时原样下发
-- 默认 tiab 模式；结果不足时用 `--mode full`（pubmed/arxiv/openalex 支持区分等级）
-- 默认最近 3 年；可 `--years 10` 或 `--since 2015` 放宽
-- 检索词拿不准时先加 `--no-store` 试跑（不入库、无 citeKey），确认相关后再正式检索
-- 正式检索自动入库，返回 citeKey 句柄
-
-## 文献库管理
+## 跨源检索
 
 ```bash
-litkit lib get Kxq Abc        # 按 citeKey 取完整元数据（含摘要）——修订文稿时用这个
-litkit lib list               # 列出文献（精简视图）
-litkit lib search "<关键词>"   # 按标题/作者搜索
-litkit lib add --doi 10.1000/xyz         # 标识符反查入库（也支持 --pmid / --arxiv）
-litkit lib add -               # 手动录入：从 stdin 读 JSON（必填 title，默认要求 abstract）
-litkit lib stats              # 库统计
-litkit lib path               # 库文件路径
-litkit lib rm Kxq             # 删除文献（连带清理已下载 PDF）
+litkit search "postoperative sleep quality" -n 3 --no-store
+litkit search "postoperative sleep quality" -s pubmed,openalex --years 5
+litkit search "术后 睡眠质量" -s crossref,doaj
 ```
 
-## 全文获取（按需）
+`--no-store` 只试词，无 citeKey。去掉后正式检索并入库。用 `--record query.json` 将检索条件和结果保存到新文件。退出码 3 表示部分失败，结合 `errors` 核对可用结果。优先用英文关键词，中文开放获取文献可用 Crossref、DOAJ 补充。多词按 AND 组合，已有引号或布尔表达式时保留原查询。
 
-```bash
-litkit fetch Kxq              # 或 litkit fetch 10.1000/xyz
-```
+| 情形 | 调整 |
+|---|---|
+| 结果过少 | 默认近 3 年，可用 `--years 10` 放宽，0 不限。`--since 2015` 优先于 `--years`，`-y 2020` 仅查单年 |
+| 题名、摘要和关键词未命中 | 将默认 `--mode tiab` 改为 `--mode full` 扩大检索范围。PubMed、arXiv、OpenAlex 区分两档。此选项不下载论文 |
+| 噪声过多 | `-n` 限制每源条数（默认 5），`--exclude 词一,词二` 在入库前排除标题或摘要命中项 |
+| 查新或补充前沿线索 | 显式指定 `-s biorxiv,medrxiv`，仅筛最近批次。预印本未经同行评议，优先核实正式版本，纳入预印本时标明状态 |
+| 需要完整元数据或排查源错误 | 加 `--full` 展开输出，检索范围不变 |
 
-默认基于摘要写作。仅当需要核对具体实验细节/原文数据时取全文：
-Unpaywall OA → 可选 Sci-Hub（配置 `LITKIT_SCI_HUB_URL` 后启用） → PDF 落盘 `WORK_DIR/downloads/<citeKey>.pdf` → 全文入库缓存。
-OA 需 `LITKIT_UNPAYWALL_EMAIL`；库中已有缓存时零网络返回。
+`litkit sources` 查看各源 `enabled`。未指定 `-s` 时，`.env` 的 `LITKIT_SEARCH_SOURCES` 和 `LITKIT_SEARCH_EXCLUDE_SOURCES` 控制默认范围，显式 `-s` 覆盖两者。
 
-## 注意事项
+## 读结果与管理文献
 
-- 无摘要的论文默认过滤（`--keep-no-abstract` 可保留）；使用 `--allow-no-abstract` 才允许缺摘要入库
-- 检索本身不下载 PDF、不抽取全文（全文由 `litkit fetch` 单独按需触发）
+- 先看标题、作者、年份和摘要，结合 `venue`、`docType` 判断来源。被引次数不能替代证据核验。无摘要默认过滤，空结果先看 `filteredNoAbstract`。`--keep-no-abstract` 仅展示缺摘要条目，`--allow-no-abstract` 允许其入库，两者互斥。不得据缺失的摘要推断研究结果。
+- 仅查询用 `litkit metadata <doi|pmid|arxiv|title> <标识符>`。按标识符入库用 `litkit lib add --doi <DOI>`，也可改用 `--pmid` 或 `--arxiv`。
+- 手动入库用 `litkit lib add metadata.json` 或 `litkit lib add -` 从标准输入读 JSON。提供 `title`，默认还需 `abstract`，不得编造。核对标识符。确需用 AI 摘要或较短作者列表替换原元数据时加 `--replace-metadata`。
+- `litkit lib list` 查看简表，`stats` 和 `path` 查看库统计与位置。`litkit lib rm <citeKey>` 会删除条目和关联缓存。
+- `litkit export --keys Kxq,Abc -f text -s gb7714-2025` 按 CSL 导出。也可用 `--all` 或输入 JSON，格式可选 `bibtex`、`ris`、`text`。
+
+默认根据摘要写作。仅在项目允许且确需核实原文细节时，`litkit fetch <citeKey|DOI>` 才会单独获取并缓存全文，配置见 `.env` 的 `LITKIT_UNPAYWALL_EMAIL` 和下载目录。备用镜像默认关闭。未见原文不得声称核对过全文。

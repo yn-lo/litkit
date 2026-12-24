@@ -1,4 +1,38 @@
-# Project settings are editable. Keep facts and citations traceable.
+# Empirical manuscript · Required writing rules
+# Let the research question guide the narrative. Keep statistics proportionate and the manuscript self-contained.
+# Avoid self-justification and internal discussions of writing or analysis. Apply all ten rules to drafts, revisions,
+# and final copy, including revisions to individual passages, abstracts, figures, and tables.
+#
+# 1. Write for a first-time reader who has never seen the conversations, earlier drafts, protocol, or analysis notes.
+#    The manuscript alone must explain the question, why it matters, what was done, what was found, and what the findings mean.
+# 2. Before drafting, state the central research question in one sentence and identify the few findings that best answer it.
+#    Each section, paragraph, analysis, figure, and table must advance the argument. Order them by scientific importance.
+#    Do not follow the sequence of software output or select results to fit a preferred conclusion.
+# 3. Report scientific facts and their rationale. Omit chats, earlier drafts, internal files, reasons for edits, AI reasoning,
+#    and private deliberations. If a change to the analysis plan affects interpretation, report what changed, why, and its
+#    consequences. Leave out the debate and drafting history.
+# 4. State the evidence and conclusions directly. Do not justify yourself or answer imagined reviewer objections.
+#    Describe each material limitation briefly and specify which inference it affects and how. Narrow the claim where needed.
+#    Never dismiss a limitation with an unsupported assurance that it does not affect the conclusions.
+# 5. Use statistics to answer the question. Identify the analysis population, comparisons, methods, and key decisions
+#    needed to check the main estimates. Omit trial runs and avoid adding models, sensitivity analyses, or supplementary
+#    tables solely to demonstrate rigor.
+# 6. Lead with the main findings, effect sizes, and uncertainty. Then report secondary results that matter for interpretation.
+#    Do not select findings by statistical significance. Retain null or contrary findings and sensitivity analyses that
+#    affect confidence in the conclusions. Revise the conclusions accordingly.
+# 7. Check that the introduction asks the question the methods address, the results report what was measured, and the
+#    discussion interprets those findings. Trace every conclusion to a result. Do not turn associations into causal claims
+#    or generalize beyond the population supported by the evidence.
+# 8. Accurately describe the study design, data sources, how the sample was formed, and how measures were defined and chosen.
+#    Never invent missing facts, misrepresent the nature of the study, or exaggerate evidence to smooth the narrative.
+# 9. Reread the entire manuscript as a specialist new to the work. Restore missing context and resolve contradictions.
+#    If removing a passage leaves the reader able to understand, check, and judge the work, cut any text that serves only
+#    to explain writing choices, display effort, or prove the authors' diligence.
+# 10. Deliver polished, self-contained prose. Provide author queries, revision notes, statistical reports, and internal
+#     discussions separately. Keep them out of the text, captions, tables, and footnotes. Retain facts, methods,
+#     and limitations needed to judge the conclusions in the manuscript.
+#
+# Follow the project settings below for structure and formatting.
 # Describe the study design and separate planned methods from observed results.
 spec_version: 2
 paper_type: empirical

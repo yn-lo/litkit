@@ -106,10 +106,10 @@ const (
 	rootAGENTSEnd   = "<!-- <<< litkit <<< -->"
 	rootAGENTSBlock = rootAGENTSBegin + "\n" +
 		"## litkit 项目约定\n\n" +
-		"- **动笔前必读** `.litkit/<type-lang>/manuscript-spec.yaml`。运行 `litkit spec show` 查看生效设置，多份规范用 `--type` 和 `--lang` 选择。\n" +
+		"- **动笔前必读** `.litkit/<type-lang>/manuscript-spec.yaml` 顶部十条写作规定。待核事项和修改说明另列。运行 `litkit spec show` 查看生效设置，多份规范用 `--type` 和 `--lang` 选择。\n" +
 		"- **默认草稿版** 放在 `manuscript/*.md`。按项目要求决定摘要与章节。inline 用 `[@citeKey]`，endnote 在文末列编号文献。\n" +
 		"- 不编造文献、数据、引语或伦理信息。有 `.litkit/study-facts.yaml` 时先核对事实。保留反向证据，缺依据的论断标 `[待引证]`。\n" +
-		"- 写后运行 `litkit verify manuscript/*.md`，投稿前加 `--mode final --strict` 并处理需复核项。用户需要时再排版或取全文。\n" +
+		"- 写后运行 `litkit verify manuscript/*.md`，同稿分章时按顺序加 `--aggregate` 合验。投稿前加 `--mode final --strict` 并处理需复核项。用户需要时再排版或取全文。\n" +
 		"- 命令入口见 `.litkit/AGENTS.md`。按任务读取 `.agents/skills/` 下的检索、学术表达、文章结构、证据审查或研究方案指南。\n" +
 		rootAGENTSEnd + "\n"
 )

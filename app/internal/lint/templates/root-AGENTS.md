@@ -1,50 +1,36 @@
-# litkit 项目使用地图
+# litkit 工作指南
+
+**动笔前先读当前类型的 `.litkit/<type-lang>/manuscript-spec.yaml`。** 顶部十条规定适用于起草和修订。用 `litkit spec show` 查生效字段，`litkit spec validate` 检查配置，`litkit spec diff` 对照内置模板。只查文献时无需读写作规范。
 
 ## 文件索引
 
-执行 `litkit spec show`。有多份规范时指定 `--type review --lang zh` 等组合。工具只在当前项目查找配置，切换目录后请确认工作目录。不要输出 `.env` 中的密钥。
+按当前任务选择一项。技能位于 `.agents/skills/`，只需查阅相关章节，不必通读所有文件。
 
-已注册类型可用 `ls .litkit/` 查看。empirical、review、qualitative 支持中文和英文，book、proposal 目前仅支持中文。
-
-| 要确认的事 | 去哪里看 |
+| 任务 | 从这里开始 |
 |---|---|
-| 写作类型、章节、字数、题录样式、规则等级 | `.litkit/<type-lang>/manuscript-spec.yaml` |
-| 研究设计、样本、伦理、统计结果来源 | 可选的 `.litkit/study-facts.yaml` 和用户材料 |
-| 文献原始元数据 | `litkit lib get <citeKey>` |
-| 引用评分的模型选择 | `.litkit/verifier_models.json`，默认关闭 |
+| 检索、入库、按 citeKey 查摘要 | [文献检索](../.agents/skills/litkit/references/literature-search.md) |
+| 起草、补引、校对或投稿 | [撰写与交付](../.agents/skills/litkit/references/manuscript-writing.md) |
+| 安排章节、制作图表 | [manuscript-format](../.agents/skills/manuscript-format/SKILL.md) 中选对应类型或图表指南 |
+| 取舍统计细节、消除自辩、审读全文 | [academic-style](../.agents/skills/academic-style/SKILL.md) |
+| 逐句核对引文是否支持论断 | [citation-audit](../.agents/skills/citation-audit/SKILL.md) |
+| 验证、修复、引用评分 | [litkit](../.agents/skills/litkit/SKILL.md) |
+| 观察性研究方案、知情同意书 | [observational-study](../.agents/skills/observational-study/SKILL.md)，先核对事实表 |
 
-## 规则如何使用
+## 确认文稿类型
 
-1. 事实须可追溯。不得编造数据、引语、文献或伦理审批。缺依据时标明待核事项。
-2. 有具体期刊或申报要求时，先核对项目字段。若要求冲突，指出差异并按已确认的要求更新配置。`journal` 只记录名称。
-3. 默认草稿版，摘要默认不写，用户或项目要求优先。`writing` 和 `abstract.structured` 指导写作。摘要是否必需由 `abstract.draft` 与 `abstract.final` 决定。查看 `citation_mode`。内联引用用 `[@citeKey]`，标书等 `endnote` 模式在文末列编号条目。
-4. 全文获取、无摘要入库、模型评分、正式排版和研究事实文件按需启用。具体选项见 `litkit <命令> --help`。
+`ls .litkit/` 查看已有类型。用 `litkit init --type empirical --lang zh` 追加类型，按需替换参数。
 
-## 按任务阅读
+| 类型 | 语言 | 写作时先确认 |
+|---|---|---|
+| 实证 `empirical` | zh / en | 研究问题、测量、主要发现与结论一致 |
+| 质性 `qualitative` | zh / en | 按主题呈现，引语标角色和编号 |
+| 综述 `review` | zh / en | 按问题综合证据，保留分歧 |
+| 书稿 `book` | zh | 文件从整书、章还是节开始，按章编号图表 |
+| 标书 `proposal` | zh | 按申报要求核对章节与字数，`citation_mode: endnote` 时仅在文末列编号文献 |
 
-| 任务 | `.agents/skills/` 中的入口 |
-|---|---|
-| 检索、入库、核验、排版与还原 | `litkit/SKILL.md` |
-| 论证与语言打磨 | `academic-style/SKILL.md` |
-| 分篇章写作、图表和研究类型 | `manuscript-format/SKILL.md`，按需读取 references |
-| 逐句核对证据、补引与处理分歧 | `citation-audit/SKILL.md` |
-| 观察性研究方案及知情同意书 | `observational-study/SKILL.md` |
+## 常用操作
 
-## 最短工作流
-
-```bash
-litkit spec validate
-litkit search "nursing education" -n 3
-litkit verify manuscript/*.md --aggregate --mode draft
-```
-
-先提出问题，再检索支持、反对和不确定证据，据此调整论断。默认检索摘要，不能从摘要推断未报告的信息。模型评分只辅助排查。
-
-局部核验可加 `--check citation`。校对时加 `manuscript --preview`，另存 `.preview.md` 格式的校对稿。
-
-核验后读 JSON 的 `exitHint`。`fix_and_rerun` 表示有错误，`manual_review` 表示需复核。同稿各章按顺序用 `--aggregate`，独立稿件分开检查。先用 `litkit fix draft.md --dry-run` 预览，写回可选 `--backup`。提交前执行 `litkit verify manuscript/*.md --aggregate --mode final --strict`，核对未解决项。仅在需要产物时执行 `litkit manuscript draft.md --strict`。
-
-## 更改与升级
-
-- 修改 YAML 字段后运行 `litkit spec validate` 和 `litkit spec diff`。自定义备注放在 `extensions`。
-- 升级前用 `litkit init --refresh --dry-run` 检查清单。普通刷新保留用户修改过的模板。根 AGENTS.md 和 .gitignore 的受管区块会更新，请把个人约定写在区块外。
+- **检索**用 `litkit search "<关键词>"`。结果不足时放宽年份或用 `--mode full`。选题、查新或追踪前沿可显式加 `-s biorxiv,medrxiv`。预印本未经同行评议，仅作前沿补充。
+- **默认草稿版**只写 `manuscript/*.md`。按 `abstract.draft`、`abstract.final` 确定摘要要求，按 `sections` 安排章节。内联引用写 `[@citeKey]`，只用库中真实文献。用户明确要求时才生成校对版 `.preview.md` 或投稿版。
+- **写后必验**用 `litkit verify manuscript/*.md --type empirical --lang zh`，参数与当前文稿一致。`--check citation,word_counts` 仅作局部检查，同稿多章按顺序加 `--aggregate`，独立文稿分别核验。投稿前完整检查并加 `--mode final --strict`。
+- **升级后**用 `litkit init --refresh --dry-run` 预览，去掉 `--dry-run` 更新受管模板。默认跳过自定义文件，保留 `.env` 与 `.litkit/verifier_models.json`。密钥仅走环境变量。

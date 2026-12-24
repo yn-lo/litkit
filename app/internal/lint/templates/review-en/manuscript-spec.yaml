@@ -1,4 +1,39 @@
-# Project settings are editable. Keep facts and citations traceable.
+# Review manuscript · Required writing rules
+# Let the research question guide the narrative. Keep statistics proportionate and the manuscript self-contained.
+# Avoid self-justification and internal discussions of writing or analysis. Apply all ten rules to drafts, revisions,
+# and final copy, including revisions to individual passages, abstracts, figures, and tables.
+#
+# 1. Write for a first-time reader who has never seen the conversations, earlier drafts, search plan, or analysis notes.
+#    The review alone must explain the question, why it matters, how evidence was selected, where findings agree or
+#    conflict, and what the evidence means.
+# 2. Before drafting, state the central review question in one sentence. Organize sections, paragraphs, analyses, figures,
+#    and tables around the findings that best answer it. Synthesize evidence by importance, avoid paper-by-paper lists,
+#    and do not equate the number of studies with the strength of evidence.
+# 3. Report scientific facts and their rationale. Omit chats, earlier drafts, internal files, reasons for edits, AI reasoning,
+#    and private deliberations. If a change to the analysis plan affects interpretation, report what changed, why, and its
+#    consequences. Leave out the debate and drafting history.
+# 4. State the evidence and conclusions directly. Do not justify yourself or answer imagined reviewer objections.
+#    Describe each material limitation briefly and specify which inference it affects and how. Narrow the claim where needed.
+#    Never dismiss a limitation with an unsupported assurance that it does not affect the conclusions.
+# 5. Use statistics where they help answer the review question. For quantitative synthesis, describe comparisons,
+#    effect measures, pooling methods where applicable, and key assumptions in enough detail to check the findings.
+#    Omit trial runs and avoid adding models, sensitivity analyses, or supplementary tables solely to demonstrate rigor.
+# 6. Lead with the findings most relevant to the question. Report effect sizes and uncertainty where applicable.
+#    Do not count statistically significant studies as a measure of agreement. Retain null results, contrary evidence,
+#    and differences between studies that affect interpretation. Explain how they change the conclusions.
+# 7. Check that the question, search scope, inclusion criteria, synthesis, and discussion address the same problem.
+#    Trace conclusions to the evidence reviewed and limit them to the populations and settings that evidence covers.
+# 8. Describe the actual sources, search, selection, and appraisal procedures. Retain differences in study design,
+#    sample selection, and measurement that matter for comparison. Never invent review steps or data, misrepresent
+#    the type of review, or overstate the evidence to smooth the narrative.
+# 9. Reread the entire manuscript as a specialist new to the work. Restore missing context and resolve contradictions.
+#    If removing a passage leaves the reader able to understand, check, and judge the work, cut any text that serves only
+#    to explain writing choices, display effort, or prove the authors' diligence.
+# 10. Deliver polished, self-contained prose. Provide author queries, revision notes, statistical reports, and internal
+#     discussions separately. Keep them out of the text, captions, tables, and footnotes. Retain facts, methods,
+#     and limitations needed to judge the conclusions in the manuscript.
+#
+# Follow the project settings below for structure and formatting.
 # Document the search scope, conflicting evidence and limitations.
 spec_version: 2
 paper_type: review

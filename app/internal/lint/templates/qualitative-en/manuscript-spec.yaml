@@ -1,4 +1,39 @@
-# Project settings are editable. Keep facts and citations traceable.
+# Qualitative manuscript · Required writing rules
+# Let the research question guide the narrative. Keep statistics proportionate and the manuscript self-contained.
+# Avoid self-justification and internal discussions of writing or analysis. Apply all ten rules to drafts, revisions,
+# and final copy, including revisions to individual passages, abstracts, figures, and tables.
+#
+# 1. Write for a first-time reader who has never seen the conversations, earlier drafts, protocol, or analysis notes.
+#    The manuscript alone must explain the question, why it matters, what was done, what was found, and what the findings mean.
+# 2. Before drafting, state the central research question in one sentence. Organize sections, paragraphs, analyses,
+#    quotations, figures, and tables around the themes that best answer it. Each quotation should support or qualify
+#    a finding. Avoid recounting interviews in sequence or reproducing the codebook.
+# 3. Report scientific facts and their rationale. Omit chats, earlier drafts, internal files, reasons for edits, AI reasoning,
+#    and private deliberations. If a change to the analysis plan affects interpretation, report what changed, why, and its
+#    consequences. Leave out the debate and drafting history.
+# 4. State the evidence and conclusions directly. Do not justify yourself or answer imagined reviewer objections.
+#    Describe each material limitation briefly and specify which inference it affects and how. Narrow the claim where needed.
+#    Never dismiss a limitation with an unsupported assurance that it does not affect the conclusions.
+# 5. Explain how the data informed codes and themes so readers can check the basis of the interpretation. Omit logs
+#    of coding attempts and unnecessary worksheets. Use descriptive statistics only where helpful, such as to describe
+#    the sample. Never rank themes by frequency, percentage, or effect size.
+# 6. Present key themes and supporting evidence in order of relevance to the question. Explain where experiences
+#    differ across groups or settings and where uncertainty remains. Retain counterexamples, minority views, and
+#    conflicting accounts that affect the interpretation even when they complicate the narrative.
+# 7. Check that sampling, questions, analysis, themes, discussion, and conclusions address the stated purpose.
+#    Trace interpretations to the data and distinguish participants' accounts from researchers' inferences.
+#    Do not turn experiences in a particular setting into universal or causal claims.
+# 8. Accurately describe the design, data sources, sampling, data collection, and basis for deriving themes.
+#    Preserve the context needed to understand quotations. Do not invent quotations, merge accounts from different
+#    participants, misrepresent the design, or exaggerate the evidence to smooth the narrative.
+# 9. Reread the entire manuscript as a specialist new to the work. Restore missing context and resolve contradictions.
+#    If removing a passage leaves the reader able to understand, check, and judge the work, cut any text that serves only
+#    to explain writing choices, display effort, or prove the authors' diligence.
+# 10. Deliver polished, self-contained prose. Provide author queries, revision notes, statistical reports, and internal
+#     discussions separately. Keep them out of the text, captions, tables, and footnotes. Retain facts, methods,
+#     and limitations needed to judge the conclusions in the manuscript.
+#
+# Follow the project settings below for structure and formatting.
 # Follow the selected method and keep anonymized quotation IDs traceable.
 spec_version: 2
 paper_type: qualitative

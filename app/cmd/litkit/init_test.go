@@ -123,7 +123,7 @@ func TestInitWorkdir_createsFiles(t *testing.T) {
 		t.Fatalf("read AGENTS.md: %v", err)
 	}
 	got := string(data)
-	for _, want := range []string{"文件索引", ".agents/skills", "citation-audit", "litkit search", "--mode", "litkit verify", "--check", "ls .litkit/", "摘要默认不写", "proposal", "qualitative", "citation_mode", "默认草稿", ".preview.md"} {
+	for _, want := range []string{"文件索引", ".agents/skills", "citation-audit", "litkit search", "--mode", "litkit verify", "--check", "ls .litkit/", "abstract.draft", "abstract.final", "proposal", "qualitative", "citation_mode", "默认草稿", ".preview.md"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("AGENTS.md 应含 %q", want)
 		}
@@ -134,7 +134,7 @@ func TestInitWorkdir_createsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("应生成根 AGENTS.md：%v", err)
 	}
-	for _, want := range []string{rootAGENTSBegin, rootAGENTSEnd, "动笔前必读", "manuscript-spec.yaml", "默认草稿版", "不编造文献"} {
+	for _, want := range []string{rootAGENTSBegin, rootAGENTSEnd, "动笔前必读", "manuscript-spec.yaml", "默认草稿版", "不编造文献", "十条写作规定", "endnote"} {
 		if !strings.Contains(string(rootAgents), want) {
 			t.Errorf("根 AGENTS.md 应含 %q", want)
 		}

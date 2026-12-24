@@ -27,8 +27,8 @@ func newLintCmd(cfg *config.Config) *cobra.Command {
 // newLintInitCmd 构造 `litkit lint init [project_dir]`。
 func newLintInitCmd(cfg *config.Config) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "init [project_dir] --type review|empirical|qualitative|book|proposal --lang zh|en",
-		Short: "初始化论文类型目录（.litkit/<type>/ 的 manuscript-spec.yaml）",
+		Use:   "init [project_dir] [--type review|empirical|qualitative|book|proposal] [--lang zh|en]",
+		Short: "初始化论文类型目录（.litkit/<type-lang>/manuscript-spec.yaml）",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireWorkDir(cfg); err != nil {
@@ -77,12 +77,12 @@ func newLintInitCmd(cfg *config.Config) *cobra.Command {
 			}{
 				Status:    "ok",
 				Files:     created,
-				NextSteps: []string{"阅读 .litkit/<type>/manuscript-spec.yaml 获取撰写规定", "成稿后运行 litkit verify 检查"},
+				NextSteps: []string{fmt.Sprintf("阅读 .litkit/%s/manuscript-spec.yaml 顶部十条写作规定", lint.TypeLangDir(paperType, lang)), "成稿后运行 litkit verify 检查"},
 			})
 		},
 	}
 	cmd.Flags().Bool("force", false, "覆盖已存在的文件")
-	cmd.Flags().String("lang", defaultLang(cfg), "撰写语言 zh|en（默认 LITKIT_LANG）")
+	cmd.Flags().String("lang", defaultLang(cfg), "撰写语言 zh|en（book、proposal 仅支持 zh）")
 	cmd.Flags().String("type", lint.PaperTypeEmpirical, fmt.Sprintf("论文类型 %s", lint.PaperTypesLabel()))
 	cmd.Flags().String("journal", "", "目标期刊名称（写入 spec）")
 	return cmd

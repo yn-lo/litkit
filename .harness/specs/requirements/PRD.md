@@ -181,7 +181,7 @@ litkit 是一个面向**国内学术写作场景**的论文工具包：检索文
 | FR-LINT-07 | 可变标准配置 manuscript-spec.yaml | P1 | 字数、引用数、章节、标题层级、引用样式阈值可配置；**manuscript-spec.yaml 即单一事实源**（配置字段生效，注释仅供说明），改后立即生效，无需重渲染任何文件 |
 | FR-LINT-08 | 引用相关性 LLM 评分 | P3（三期） | LLM 对文稿中引用文献的句子与该文献摘要的相关性评分；多模型交叉打分 + 增量缓存避免重复验证。已实现：Scorer 接口（ScorerEngine 多模型扇出 + 增量缓存）、ExtractCiteSentences（引用句抽取）、CheckNumericConsistency（数字集合规则）、citation_scores 表（SQLite 缓存）、`litkit verify --report citation-refs` 输出。**门槛**：成功模型数 `< scoring.min_models`（默认 2）不出分；按模型 `weight` 加权；无摘要和标记为 AI 摘要的文献不参与评分。待完成：人工标注集阈值校准。**能力边界**：锚点驱动（以 `[@citeKey]` 为锚点抽句），只评"已有引用↔文献"的匹配度，不检测"该有引用却无引用"的缺引用情形（间接兜底见 design/feature-lint.md） |
 | FR-LINT-09 | `lint init` 引导终端运行 verify | P1 | lint init 返回的 next_steps 指引终端命令 |
-| FR-LINT-10 | 事前指导（撰写硬性规定） | P0 | `manuscript-spec.yaml` 字段定义可执行要求与写作偏好，注释用于解释，`.litkit/AGENTS.md` 与 `.agents/skills/` 各技能均指向它；AI 写稿时自动遵守，事后 verify 兜底 |
+| FR-LINT-10 | 事前指导（撰写硬性规定） | P0 | `manuscript-spec.yaml` 字段定义可执行要求与写作偏好，顶部十条规定指导所有文种的起草与修订。根 `AGENTS.md` 提示必读，`.litkit/AGENTS.md` 按任务指向技能。`verify` 检查可执行规则 |
 
 ### 4.5 FR-LIB 本地文献库
 
@@ -292,7 +292,8 @@ litkit 是一个面向**国内学术写作场景**的论文工具包：检索文
 ### 7.1 CLI
 
 ```
-litkit init         --type empirical|review|qualitative|book|proposal --lang zh|en [--journal NAME] [--subtype NAME] [--study-facts]
+litkit init         --type empirical|review|qualitative|book|proposal --lang zh|en [--journal NAME] [--subtype NAME] [--study-facts] [--full] [--force]
+litkit init         --refresh [--dry-run] [--force]
 litkit spec         show|validate|diff [--type TYPE] [--lang zh|en]
 litkit search       <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since YEAR] [-y year] [--keep-no-abstract] [--exclude TERM,...] [--full]
 litkit metadata     <id_type> <identifier>          # doi | pmid | arxiv | title

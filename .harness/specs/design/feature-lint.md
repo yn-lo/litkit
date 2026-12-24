@@ -12,7 +12,7 @@ owner: litkit-core
 
 为 AI 撰写论文提供「事前指导 + 事后验证」双层的撰写 harness：
 `litkit init` 生成宿主工作目录的 `.litkit/`（使用地图 + 阈值配置）与 `.agents/skills/`（技能包），
-**项目字段见 `manuscript-spec.yaml`**（注释仅解释，`spec show` 查看生效值）；
+**项目字段见 `manuscript-spec.yaml`**（`spec show` 查看生效值，写作前另读文件顶部十条规定）；
 成稿后 `litkit verify` 按规则集机械化验证（事后兜底），输出"问题/修复/规则编号"三要素。
 
 ## 范围
@@ -60,9 +60,16 @@ owner: litkit-core
 服务层；verify 规则函数注册表已落地（FR-LINT-05）。
 
 ### templates（go:embed 编译进二进制）
-`internal/lint/templates/`：root-AGENTS.md（使用地图）、`<type-lang>/manuscript-spec.yaml`
-（各类型阈值、规则等级与写作偏好）、verifier_models.json、
-skills/（litkit + references、academic-style、manuscript-format + references）。
+根 `AGENTS.md` 的受管区块提示动笔前必读当前文种的规范。`internal/lint/templates/` 按任务提供以下内容。
+
+| 入口 | 用途 |
+|---|---|
+| `<type-lang>/manuscript-spec.yaml` | 顶部十条规定适用于全文与局部修订。字段定义章节、阈值、规则等级与写作偏好 |
+| `root-AGENTS.md` → `.litkit/AGENTS.md` | 按任务选择技能和参考文档，避免全量加载 |
+| `litkit` / `citation-audit` | 检索、撰写、核验与交付 / 逐句查证 |
+| `academic-style` / `manuscript-format` | 论证、统计取舍与表达 / 章节与图表 |
+| `observational-study` | 研究事实表、观察性研究方案与知情同意书 |
+| `verifier_models.json` | 可选引用评分配置 |
 
 ### 入口层
 `litkit init` 支持类型、语言、子类型、期刊留档、可选研究事实表和刷新预览。用 `litkit spec show|validate|diff` 检查配置，用 `litkit verify` 核对稿件。

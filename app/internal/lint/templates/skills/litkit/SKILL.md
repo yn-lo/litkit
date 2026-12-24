@@ -19,7 +19,7 @@ litkit spec diff
 - 仅新建项目或添加类型时运行 init。非交互模式显式传入类型和语言。review、empirical、qualitative 支持 zh/en，book、proposal 当前仅 zh。
 - `--subtype` 可选，指导研究设计与叙事。`--study-facts` 按需创建研究事实表，`--journal` 记录期刊名称。`--full` 输出创建清单。
 - 多份规范时指定 `--type` 和 `--lang`。核对实际项目规范、研究材料和用户要求。升级前可用 `litkit init --refresh --dry-run` 预览，正常刷新跳过用户修改的模板。`--force` 会覆盖修改过的模板。
-- 若已有研究事实表，核对项目时间、样本、伦理批件和结果来源。未知字段保持空白。统计结果以用户提供的原始输出为准。
+- 撰写[观察性研究方案或知情同意书](../observational-study/SKILL.md)及相关论文时，若已有研究事实表，核对项目时间、样本、伦理批件和结果来源。未知字段保持空白。统计结果以用户提供的原始输出为准。
 
 ## 检索与入库
 
@@ -39,7 +39,7 @@ litkit lib search "<关键词>"
 
 ## 撰写与核验
 
-默认写 `manuscript/*.md` 草稿，参考[撰写流程](references/manuscript-writing.md)。根据项目设置决定摘要和引用形式。引用数据、结论及统计量均须可溯源。把证据不足的论断标为 `[待引证]`，终稿前补证、修订或删除。
+动笔前读 `.litkit/<type-lang>/manuscript-spec.yaml` 顶部十条写作规定。默认写 `manuscript/*.md` 草稿，参考[撰写流程](references/manuscript-writing.md)。根据项目设置决定摘要和引用形式。引用数据、结论及统计量均须可溯源。把证据不足的论断标为 `[待引证]`，终稿前补证、修订或删除。
 
 ```bash
 litkit rules
@@ -52,7 +52,7 @@ litkit verify manuscript/*.md --aggregate --mode final --strict
 - 同稿多章按文件顺序使用 `--aggregate`，多篇独立稿件省略此项。R5.6 同步本地引用索引，表格中的引用也要入库。
 - 阅读 `violations` 与 `exitHint`。可修项按需执行 `litkit fix draft.md --rule R3.1,R3.2`，先用 `--dry-run` 预览，再按需加 `--backup` 备份，修后复验。报告默认写入 `outputs/verify-report.md`，`--md` 可改路径，不能覆盖输入文稿。`--no-md` 关闭报告。
 - `pendingIdentifiers` 表示尚未反查的引用。核对后换成库内句柄。撤稿检查跳过或结果未知时人工核验。
-- 仅在用户需要且已配置模型时加 `--report citation-refs`。会向启用的模型发送引用句和摘要。无摘要或 AI 生成摘要不参与评分，分数不能代替证据核查。
+- 仅在用户需要且已配置模型时加 `--report citation-refs`。会向启用的模型发送引用句和摘要。无摘要或 AI 生成摘要不参与评分，分数不能代替[逐句核查](../citation-audit/SKILL.md)。
 
 ## 按需生成与还原
 

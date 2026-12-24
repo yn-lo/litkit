@@ -19,7 +19,7 @@ owner: litkit-core
 
 ### 包含
 - 新 preset：`--type proposal`（科研课题申请书，如院内基金、省自然等）
-  - 内置模板 `templates/proposal-zh/manuscript-spec.yaml`：章节树 + 每节字数区间 + 引用模式
+  - 内置模板 `templates/proposal-zh/manuscript-spec.yaml`：章节树 + 指定章节字数区间 + 引用模式
     + 标书写作偏好与摘要策略，见 [feature-lint.md](feature-lint.md)
 - manuscript-spec.yaml 新增字段 `citation_mode: inline|endnote`
   - `inline`：论文模式（正文内联引用，默认，向后兼容）
@@ -75,7 +75,8 @@ owner: litkit-core
 - verify 三要素（问题 / 修复 / 规则编号）与 exitHint 语义不变
 - mode 递增照旧：chapter（结构+字数区间）→ draft（+引用模式/标点）→ final（+行文）
 - 占位符 `〔　〕` 不判 fail（这是标书的正常形态），仅提示人工补填
-- 内置 proposal 模板以常见院内课题申请书为基准（章节：中文摘要/立项依据/研究基础/经费预算），
+- 内置 proposal 模板以常见院内课题申请书为基准（立项依据、研究基础、经费预算）。
+  摘要由 `abstract` 单独控制，默认草稿可选、终稿必需。
   单位差异当前通过直接编辑 `.litkit/proposal-zh/manuscript-spec.yaml` 适配（`--spec` 未实现）
 
 ## Open Questions（搁置项）
