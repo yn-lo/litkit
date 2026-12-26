@@ -34,10 +34,7 @@ func (r FixReport) Total() int {
 
 // 修正用正则（集中管理）。
 var (
-	// ellipsisHold 三点省略号的临时占位符（私有区字符），避免 R3.1 误转省略号首点。
-	ellipsisHold    = "\uFFF0"
-	halfWidthCnRe   = regexp.MustCompile(`[\x{4e00}-\x{9fff}][,.;:?!]`) // 中文后半角标点（R3.1）
-	boldContentRe   = regexp.MustCompile(`\*\*([^*]+)\*\*`)             // 加粗标记（R1.4）
+	boldContentRe   = regexp.MustCompile(`\*\*([^*]+)\*\*`) // 加粗标记（R1.4）
 	citePunctMoveRe = regexp.MustCompile(`([。.])[ \t]*(\[@[^\]]+\](?:[ \t]*\[@[^\]]+\])*)([ \t]*)$`)
 	fixProtectedRE  = regexp.MustCompile(`\[@[^\[\]\r\n]*\]?|(?i:\b(?:doi[:：]\s*)?10\.\d+/[^\s，。；\[\]]+|\b(?:pmid|arxiv)[:：]\s*[^\s，。；\[\]]+)`)
 	headingColonRe  = regexp.MustCompile(`([\p{Han}])[:：]|([A-Za-z])[:：]([ \t]+)`)
@@ -56,32 +53,24 @@ var (
 
 )
 
-// fixR31 中文后半角标点转全角（R3.1）。
-// 三点省略号 `...` 先用占位符保护（交由 R3.6 整体转换），避免把省略号首点误转成句号。
+// fixR31 只转换汉字后的标点，保留 .25 这样省略前导零的小数和省略号。
 func fixR31(line string, _ *ManuscriptSpec) (string, bool) {
+	const ascii = ",.;:?!"
+	full := []rune("，。；：？！")
+	runes := []rune(line)
 	changed := false
-	line = ellipsisRe.ReplaceAllString(line, ellipsisHold) // `...` → 占位符
-	out := halfWidthCnRe.ReplaceAllStringFunc(line, func(m string) string {
-		changed = true
-		r := []rune(m)
-		switch r[1] {
-		case ',':
-			r[1] = '，'
-		case '.':
-			r[1] = '。'
-		case ';':
-			r[1] = '；'
-		case ':':
-			r[1] = '：'
-		case '?':
-			r[1] = '？'
-		case '!':
-			r[1] = '！'
+	for i := 1; i < len(runes); i++ {
+		j := strings.IndexRune(ascii, runes[i])
+		if j < 0 || !unicode.Is(unicode.Han, runes[i-1]) {
+			continue
 		}
-		return string(r)
-	})
-	out = strings.ReplaceAll(out, ellipsisHold, "...") // 恢复省略号
-	return out, changed
+		if runes[i] == '.' && i+1 < len(runes) && (unicode.IsDigit(runes[i+1]) || runes[i+1] == '.') {
+			continue
+		}
+		runes[i] = full[j]
+		changed = true
+	}
+	return string(runes), changed
 }
 
 // fixR35 中文语境半角括号转全角（R3.5）：整对内含汉字、或汉字紧邻单侧括号。

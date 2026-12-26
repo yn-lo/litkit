@@ -154,7 +154,6 @@ var (
 	headingEndRe    = regexp.MustCompile(`[。，、；：！？.,;:?!]+$`)                                                               // 标题末尾标点
 	boldRe          = regexp.MustCompile(`\*\*[^*]+\*\*`)                                                                   // 加粗
 	pValueRe        = regexp.MustCompile(`\b([Pp])\s*(=|<=|>=|<|>|≤|≥)\s*(0?\.\d+)`)                                        // P 值
-	halfWidthRe     = regexp.MustCompile(`[\x{4e00}-\x{9fff}][,.;:?!]`)                                                     // 中文后半角标点
 	hanRe           = regexp.MustCompile(`[\x{4e00}-\x{9fff}]`)                                                             // 是否存在汉字
 	halfParenRe     = regexp.MustCompile(`\([^()]*[\x{4e00}-\x{9fff}][^()]*\)|[\x{4e00}-\x{9fff}]\(|\)[\x{4e00}-\x{9fff}]`) // 中文语境半角括号（R3.5）
 	ellipsisRe      = regexp.MustCompile(`\.\.\.`)                                                                          // 三点省略号（R3.6）
@@ -1091,7 +1090,7 @@ func checkR21(src *Source, spec *ManuscriptSpec) []Violation {
 func checkR31(src *Source, _ *ManuscriptSpec) []Violation {
 	var vs []Violation
 	for i, ln := range src.Body {
-		if halfWidthRe.MatchString(ellipsisRe.ReplaceAllString(ln, "")) {
+		if _, changed := fixR31(ln, nil); changed {
 			vs = append(vs, Violation{RuleID: "R3.1", Line: src.bodyIdx[i], Problem: "中文后使用了半角标点", Suggestion: "改用全角标点"})
 		}
 	}

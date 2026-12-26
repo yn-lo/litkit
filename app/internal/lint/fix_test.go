@@ -325,3 +325,16 @@ func TestFixQuantitativeIdentifiers(t *testing.T) {
 		t.Errorf("non-idempotent %q → %q", out, next)
 	}
 }
+
+func TestFixPreservesLeadingDecimals(t *testing.T) {
+	const input = "置信区间为.25至.73，效应量.52。"
+	if got, rep := fixContent(input); got != input || rep.Total() != 0 {
+		t.Errorf("changed evidence to %q", got)
+	}
+	if vs := violationsOf(runContent(t, input, DefaultSpec(), zhDraft()), "R3.1"); len(vs) != 0 {
+		t.Errorf("decimal punctuation: %+v", vs)
+	}
+	if got, _ := fixContent("风险比为.82,数据见表.结果可信."); got != "风险比为.82,数据见表。结果可信。" {
+		t.Error(got)
+	}
+}
