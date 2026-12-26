@@ -53,7 +53,7 @@ const doajSample = `{
 }`
 
 func TestParseDoajJSON(t *testing.T) {
-	papers, err := parseDoajJSON([]byte(doajSample))
+	papers, err := parseDoajJSON([]byte(doajSample), nil)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestParseDoajJSON(t *testing.T) {
 }
 
 func TestParseDoajJSON_invalidJSON(t *testing.T) {
-	if _, err := parseDoajJSON([]byte("not json")); err == nil {
+	if _, err := parseDoajJSON([]byte("not json"), nil); err == nil {
 		t.Fatal("非法 JSON 应报错")
 	}
 }

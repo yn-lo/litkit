@@ -128,3 +128,29 @@ func TestExtractCiteSentences_MidSentenceCite(t *testing.T) {
 		t.Fatal("同一句中的多个 citeKey 应共享 sentence_hash")
 	}
 }
+
+func TestExtractCiteSentenceBoundaries(t *testing.T) {
+	parts := []string{"临床试验[@abc]显示两组风险比为0.82，区间为0.55至1.32。", "The response was 41.8% [@xyz].", "Weight fell by 3.4kg [@def].", "Smith et al. found [@pqr] a risk of .25."}
+	got := ExtractCiteSentences(strings.Join(parts, " "))
+	if len(got) != len(parts) {
+		t.Fatal(got)
+	}
+	for i, want := range parts {
+		if got[i].Sentence != want {
+			t.Errorf("got %q, want %q", got[i].Sentence, want)
+		}
+	}
+}
+
+func TestExtractRowsAndSourceLines(t *testing.T) {
+	got := ExtractCiteSentences("正文\n|证据|结果|\n|甲[@xyz]|0.1|\n|乙[@abc]|0.9|\n正文[@def]。\n# 参考文献\n[1] [@skip]\n# 附录\n复核[@uvw]。")
+	want := []string{"|甲[@xyz]|0.1|", "|乙[@abc]|0.9|", "正文[@def]。", "复核[@uvw]。"}
+	if len(got) != len(want) {
+		t.Fatal(got)
+	}
+	for i, line := range []int{3, 4, 5, 9} {
+		if got[i].Line != line || got[i].Sentence != want[i] {
+			t.Errorf("line %d got %+v", line, got[i])
+		}
+	}
+}

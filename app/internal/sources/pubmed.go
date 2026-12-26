@@ -17,6 +17,8 @@ import (
 	"litkit/internal/util/ratelimit"
 )
 
+const sourcePubmed = "pubmed"
+
 // PubmedSource PubMed 适配器（FR-SRC-03）。
 //
 // 端点：NCBI EUtils（esearch.fcgi + efetch.fcgi）。
@@ -26,24 +28,28 @@ type PubmedSource struct {
 	BaseSource
 	ESearchURL string // 默认 https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi
 	EFetchURL  string // 默认 https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi
-	APIKey     string // 可选；有 key 提速（PRD 7.3）
 }
 
 // NewPubmedSource 创建 PubMed 适配器（apiKey 为空表示匿名，3 req/s）。
 func NewPubmedSource(httpClient *httpclient.Client, limiter *ratelimit.Limiter, apiKey string) *PubmedSource {
+	base := NewBaseSource(sourcePubmed, httpClient, limiter)
+	base.apiKey = apiKey
 	return &PubmedSource{
-		BaseSource: NewBaseSource("pubmed", httpClient, limiter),
+		BaseSource: base,
 		ESearchURL: "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi",
 		EFetchURL:  "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
-		APIKey:     apiKey,
 	}
 }
 
 // eSearchResult EUtils esearch 响应结构。
 type eSearchResult struct {
-	XMLName xml.Name `xml:"eSearchResult"`
-	Count   string   `xml:"Count"`
-	IDList  struct {
+	XMLName  xml.Name `xml:"eSearchResult"`
+	Count    *int     `xml:"Count"`
+	Error    *string  `xml:"ERROR"`
+	Problems *struct {
+		Body string `xml:",innerxml"`
+	} `xml:"ErrorList"`
+	IDList *struct {
 		IDs []string `xml:"Id"`
 	} `xml:"IdList"`
 }
@@ -52,14 +58,17 @@ type eSearchResult struct {
 // 同时收录 PubmedArticle 与 PubmedBookArticle，避免书籍/章节条目被静默丢弃。
 type pubmedArticleSet struct {
 	XMLName            xml.Name            `xml:"PubmedArticleSet"`
+	Error              *string             `xml:"ERROR"`
 	PubmedArticles     []pubmedArticle     `xml:"PubmedArticle"`
 	PubmedBookArticles []pubmedBookArticle `xml:"PubmedBookArticle"`
 }
 
 // pubmedAuthor 作者节点（Article 与 BookDocument 共用）。
 type pubmedAuthor struct {
-	ForeName string `xml:"ForeName"`
-	LastName string `xml:"LastName"`
+	CollectiveName string `xml:"CollectiveName"`
+	Initials       string `xml:"Initials"`
+	ForeName       string `xml:"ForeName"`
+	LastName       string `xml:"LastName"`
 }
 
 // pubmedBookArticle 书籍/章节条目（结构较 PubmedArticle 简化，仅取引用所需字段）。
@@ -103,6 +112,7 @@ type pubmedArticle struct {
 				Texts []pubmedAbstractText `xml:"AbstractText"`
 			} `xml:"Abstract"`
 			Authors []pubmedAuthor `xml:"AuthorList>Author"`
+			Types   []string       `xml:"PublicationTypeList>PublicationType"`
 			Journal struct {
 				Title string `xml:"Title"`
 				Issue struct {
@@ -131,21 +141,24 @@ type pubmedArticle struct {
 
 // PubMed 混合内容转平文用的标签与上下标映射。
 var (
-	supTagRe   = regexp.MustCompile(`<sup>(.*?)</sup>`)
-	subTagRe   = regexp.MustCompile(`<sub>(.*?)</sub>`)
-	otherTagRe = regexp.MustCompile(`<[^>]+>`)
+	// 只移除已知标签，不能把 P<0.05 和 CI>1 之间的内容当成 XML。
+	supTagRe    = regexp.MustCompile(`(?is)<(?:jats:)?sup(?:\s+[^<>]*)?>(.*?)</(?:jats:)?sup>`)
+	subTagRe    = regexp.MustCompile(`(?is)<(?:jats:)?sub(?:\s+[^<>]*)?>(.*?)</(?:jats:)?sub>`)
+	blockTagRe  = regexp.MustCompile(`(?i)</?(?:jats:)?(?:p|br|sec|title|abstract|list|list-item|div|break)(?:\s+[^<>]*)?/?>`)
+	inlineTagRe = regexp.MustCompile(`(?i)</?(?:jats:)?(?:b|i|u|em|strong|italic|bold|underline|span|xref|sc|roman|named-content|ext-link)(?:\s+[^<>]*)?>`)
 
 	supMap = map[rune]rune{'0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻', '−': '⁻', 'n': 'ⁿ'}
 	subMap = map[rune]rune{'0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', '+': '₊', '-': '₋', '−': '₋'}
 )
 
-// scriptToUnicode 上下标内容整体转 Unicode 上下标字符；含不可映射字符时原样返回（退化为平文内联）。
-func scriptToUnicode(s string, m map[rune]rune) string {
+// scriptToUnicode 上下标内容整体转 Unicode 上下标字符；含不可映射字符时保留公式边界。
+func scriptToUnicode(s string, m map[rune]rune, prefix string) string {
+	s = html.UnescapeString(strings.TrimSpace(s))
 	out := make([]rune, 0, len(s))
 	for _, r := range s {
 		mapped, ok := m[r]
 		if !ok {
-			return s
+			return prefix + "(" + s + ")"
 		}
 		out = append(out, mapped)
 	}
@@ -156,21 +169,28 @@ func scriptToUnicode(s string, m map[rune]rune) string {
 // sup/sub 内容转 Unicode 上下标保留语义（10<sup>3</sup> → 10³、H<sub>2</sub>O → H₂O、
 // CD<sup>4</sup> → CD⁴），其余标签剥离保留内文，实体反转义，空白规范化。
 func stripInlineXML(s string) string {
+	s = inlineTagRe.ReplaceAllString(s, "")
 	s = supTagRe.ReplaceAllStringFunc(s, func(m string) string {
-		return scriptToUnicode(supTagRe.FindStringSubmatch(m)[1], supMap)
+		return scriptToUnicode(supTagRe.FindStringSubmatch(m)[1], supMap, "^")
 	})
 	s = subTagRe.ReplaceAllStringFunc(s, func(m string) string {
-		return scriptToUnicode(subTagRe.FindStringSubmatch(m)[1], subMap)
+		return scriptToUnicode(subTagRe.FindStringSubmatch(m)[1], subMap, "_")
 	})
-	s = otherTagRe.ReplaceAllString(s, "")
-	s = html.UnescapeString(s)
-	return strings.Join(strings.Fields(s), " ")
+	s = blockTagRe.ReplaceAllString(s, "\x00")
+	parts := strings.Split(s, "\x00")
+	out := parts[:0]
+	for _, part := range parts {
+		if line := collapseSpace(html.UnescapeString(part)); line != "" {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // pubmedTerm 按检索等级构造 PubMed 检索词（FR-SEARCH-12）。
 //
 //   - tiab（默认）：[Title/Abstract] + [Keyword]，题目+摘要+关键词三字段
-//   - full：裸词（NCBI 全字段，含全文/MeSH 等）
+//   - full：裸词（NCBI 全字段，含 MeSH 等）
 //
 // 已含 PubMed 原生语法（引号 / 布尔符 / 字段标签）的检索词原样下发：
 // 再套字段标签会改变布尔优先级，把用户的检索式变成另一个查询。
@@ -201,15 +221,18 @@ func (p *PubmedSource) Search(ctx context.Context, query string, opts SearchOpti
 	if err != nil {
 		return nil, fmt.Errorf("pubmed search: %w", err)
 	}
+	if len(papers) != len(ids) {
+		return nil, fmt.Errorf("pubmed search: efetch 详情缺失（请求 %d，收到 %d）", len(ids), len(papers))
+	}
 	return papers, nil
 }
 
 func (p *PubmedSource) esearch(ctx context.Context, query string, opts SearchOptions) ([]string, error) {
 	q := url.Values{}
-	q.Set("db", "pubmed")
+	q.Set("db", sourcePubmed)
 	term := pubmedTerm(query, opts.Mode)
 	if opts.RequireAbstract {
-		term += pubmedAbstractFilter
+		term = "(" + term + ")" + pubmedAbstractFilter
 	}
 	q.Set("term", term)
 	q.Set("retmax", strconv.Itoa(ensureMax(opts.MaxResults, defaultMaxResults)))
@@ -226,9 +249,14 @@ func (p *PubmedSource) esearch(ctx context.Context, query string, opts SearchOpt
 		q.Set("mindate", strconv.Itoa(opts.Since))
 		q.Set("maxdate", strconv.Itoa(time.Now().Year()))
 	}
-	if p.APIKey != "" {
-		q.Set("api_key", p.APIKey)
+	mode := modeTiab
+	if opts.Mode == modeFull {
+		mode = modeFull
+	} else if hasQuerySyntax(query) {
+		mode = "native"
+		opts.warn("按 PubMed 原生语法检索，未附加题名摘要字段")
 	}
+	opts.recordQuery(mode, q)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.ESearchURL+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
@@ -246,18 +274,15 @@ func (p *PubmedSource) esearch(ctx context.Context, query string, opts SearchOpt
 	if err != nil {
 		return nil, fmt.Errorf("esearch read body: %w", err)
 	}
-	return parsePubmedESearch(data)
+	return parsePubmedESearch(data, opts.Record)
 }
 
 func (p *PubmedSource) efetch(ctx context.Context, ids []string) ([]byte, error) {
 	q := url.Values{}
-	q.Set("db", "pubmed")
+	q.Set("db", sourcePubmed)
 	q.Set("id", strings.Join(ids, ","))
 	q.Set("rettype", "abstract")
 	q.Set("retmode", "xml")
-	if p.APIKey != "" {
-		q.Set("api_key", p.APIKey)
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.EFetchURL+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
@@ -275,10 +300,19 @@ func (p *PubmedSource) efetch(ctx context.Context, ids []string) ([]byte, error)
 }
 
 // parsePubmedESearch 解析 esearch 响应，提取 PMID 列表。
-func parsePubmedESearch(data []byte) ([]string, error) {
+func parsePubmedESearch(data []byte, record *model.SourceRecord) ([]string, error) {
 	var r eSearchResult
 	if err := xml.Unmarshal(data, &r); err != nil {
 		return nil, fmt.Errorf("parse esearch: %w", err)
+	}
+	if r.Error != nil || (r.Problems != nil && strings.TrimSpace(r.Problems.Body) != "") {
+		return nil, fmt.Errorf("parse esearch: PubMed API 报错，请核对检索式或稍后重试")
+	}
+	if r.IDList == nil || (r.Count != nil && (*r.Count < 0 || (*r.Count > 0 && len(r.IDList.IDs) == 0))) {
+		return nil, fmt.Errorf("parse esearch: 缺失 IdList 或计数异常")
+	}
+	if record != nil {
+		record.UpstreamTotal = r.Count
 	}
 	out := make([]string, 0, len(r.IDList.IDs))
 	out = append(out, r.IDList.IDs...)
@@ -293,6 +327,9 @@ func ParsePubmedEFetch(data []byte) ([]model.Paper, error) {
 	if err := xml.Unmarshal(data, &set); err != nil {
 		return nil, fmt.Errorf("parse efetch: %w", err)
 	}
+	if set.Error != nil {
+		return nil, fmt.Errorf("parse efetch: PubMed API 报错")
+	}
 	papers := make([]model.Paper, 0, len(set.PubmedArticles)+len(set.PubmedBookArticles))
 	for _, art := range set.PubmedArticles {
 		ma := art.MedlineCitation
@@ -304,7 +341,7 @@ func ParsePubmedEFetch(data []byte) ([]model.Paper, error) {
 			Year:     pubmedYear(pubDate.Year, pubDate.MedlineDate),
 			Venue:    strings.TrimSpace(ma.Article.Journal.Title),
 			Authors:  pubmedAuthorsToModel(ma.Article.Authors),
-			Source:   "pubmed",
+			Source:   sourcePubmed,
 			DocType:  DocTypeArticle,
 			Volume:   strings.TrimSpace(ma.Article.Journal.Issue.Volume),
 			Number:   strings.TrimSpace(ma.Article.Journal.Issue.Issue),
@@ -312,6 +349,11 @@ func ParsePubmedEFetch(data []byte) ([]model.Paper, error) {
 		}
 		if p.Title == "" {
 			continue
+		}
+		for _, kind := range ma.Article.Types {
+			if strings.EqualFold(strings.TrimSpace(kind), DocTypePreprint) {
+				p.DocType = DocTypePreprint
+			}
 		}
 		p.DOI = pubmedPickArticleID(art.PubmedData.ArticleIDs, "doi")
 		if p.URL == "" && p.DOI != "" {
@@ -329,7 +371,7 @@ func ParsePubmedEFetch(data []byte) ([]model.Paper, error) {
 			Year:     atoiSafe(bd.Book.PubDate.Year),
 			Venue:    strings.TrimSpace(bd.Book.BookTitle),
 			Authors:  pubmedAuthorsToModel(bd.AuthorList.Authors),
-			Source:   "pubmed",
+			Source:   sourcePubmed,
 			DocType:  model.DocTypeBook,
 		}
 		if p.Title == "" {
@@ -373,16 +415,19 @@ func composePubmedAbstract(texts []pubmedAbstractText) string {
 			parts = append(parts, v)
 		}
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, "\n")
 }
 
 func pubmedAuthorsToModel(authors []pubmedAuthor) []model.Author {
 	out := make([]model.Author, 0, len(authors))
 	for _, a := range authors {
-		out = append(out, model.Author{
-			Given:  strings.TrimSpace(a.ForeName),
-			Family: strings.TrimSpace(a.LastName),
-		})
+		name := model.Author{Given: firstNonEmpty(a.ForeName, a.Initials), Family: strings.TrimSpace(a.LastName)}
+		if group := strings.TrimSpace(a.CollectiveName); group != "" {
+			name = model.Author{Family: group}
+		}
+		if name.Given != "" || name.Family != "" {
+			out = append(out, name)
+		}
 	}
 	return out
 }

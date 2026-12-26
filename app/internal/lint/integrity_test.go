@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -267,13 +268,13 @@ func TestCheckCitationHealth_Age(t *testing.T) {
 
 func TestCheckCitationHealth_SelfCite(t *testing.T) {
 	s, keys := makeStoreWith(t, []model.Paper{
-		{Title: "Mine", Year: 2021, Authors: []model.Author{{Family: "Wang"}, {Given: "Xia", Family: "Li"}}},
+		{Title: "Mine", Year: 2021, Authors: []model.Author{{Family: "Wang", Given: "Xin"}, {Given: "Xia", Family: "Li"}}},
 		{Title: "Other", Year: 2021, Authors: []model.Author{{Family: "Smith"}}},
 		{Title: "Other2", Year: 2021, Authors: []model.Author{{Family: "Jones"}}},
 	})
 	spec := DefaultSpec()
 	spec.Citation.MaxAgeYears = 10 // 避免年份干扰 R5.8
-	spec.Citation.SelfCitationAuthors = []string{"Wang"}
+	spec.Citation.SelfCitationAuthors = []string{"Wang Xin"}
 	src := mustParse(t, "引用[@"+keys[0]+"]、[@"+keys[1]+"]、[@"+keys[2]+"]。\n")
 	got, _ := checkCitationHealth([]*Source{src}, s, spec, 2026)
 	// 自引 1/3≈33% > 默认 15% → 1 条 R5.9
@@ -370,5 +371,18 @@ func TestReviewPendingIdentifiers(t *testing.T) {
 	rep, err := RunFilesWithStoreContext(t.Context(), []string{path}, DefaultSpec(), Options{Lang: "zh", Mode: ModeFinal, Only: []string{ruleCiteExists, ruleRetracted}}, newTestStore(t), fakeResolver{})
 	if err != nil || rep.Passed || rep.ExitHint != exitManualReview || rep.Retractions == nil || rep.Retractions.Skipped != 1 {
 		t.Fatalf("unverified: %+v %v", rep, err)
+	}
+}
+
+func TestCitationHealthNormalizesKeysAndChecksAuthorIdentity(t *testing.T) {
+	s, keys := makeStoreWith(t, []model.Paper{{Title: "One", Year: 2025, Authors: []model.Author{{Family: "Wang", Given: "Xin"}}}})
+	src := mustParse(t, "引用[@"+strings.ToUpper(keys[0])+"]和[@"+strings.ToLower(keys[0])+"]。")
+	spec := DefaultSpec()
+	for author, hits := range map[string]int{"Wang": 0, "Wang Hui": 0, "Wang Xin": 1} {
+		spec.Citation.SelfCitationAuthors = []string{author}
+		got, rec := checkCitationHealth([]*Source{src}, s, spec, 2026)
+		if len(got) != hits || rec.Total != 1 {
+			t.Errorf("author %q: %+v %+v", author, got, rec)
+		}
 	}
 }

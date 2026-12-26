@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"litkit/internal/model"
@@ -77,6 +79,11 @@ func biorxivInterval(maxResults int) int {
 // Search 拉取 bioRxiv/medRxiv 最近批次并按关键词过滤。
 func (b *BiorxivSource) Search(ctx context.Context, query string, opts SearchOptions) ([]model.Paper, error) {
 	interval := biorxivInterval(opts.MaxResults)
+	opts.recordQuery("local", url.Values{"interval": {strconv.Itoa(interval)}, "localTerms": {strings.Join(searchTerms(query), " AND ")}})
+	opts.warn("仅筛查近期批次首页，不能推断历史命中")
+	if opts.Record != nil {
+		opts.Record.Window = interval
+	}
 	u := fmt.Sprintf("%s/details/%s/%d", b.BaseURL, b.Server, interval)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -100,9 +107,16 @@ func (b *BiorxivSource) Search(ctx context.Context, query string, opts SearchOpt
 	if err != nil {
 		return nil, fmt.Errorf("biorxiv search: %w", err)
 	}
+	before := len(papers)
 	papers = filterBiorxivByKeyword(papers, query)
+	if opts.Record != nil {
+		opts.Record.FilteredKeyword = before - len(papers)
+	}
 	papers = opts.FilterYears(papers)
 	if limit := opts.MaxResults; limit > 0 && len(papers) > limit {
+		if opts.Record != nil {
+			opts.Record.FilteredLimit = len(papers) - limit
+		}
 		papers = papers[:limit]
 	}
 	// 未命中不报错：该 API 无关键词端点，本地过滤为空既可能是真无结果也可能是召回不足，
@@ -119,8 +133,8 @@ func parseBiorxivJSON(data []byte, server string) ([]model.Paper, error) {
 		return nil, fmt.Errorf("parse biorxiv: %w", err)
 	}
 	// messages[0].status 为 API 级状态（HTTP 200 也可能携带错误，如参数非法）
-	if len(r.Messages) == 0 || r.Messages[0].Status != "ok" {
-		return nil, fmt.Errorf("biorxiv api status not ok: %v", r.Messages)
+	if len(r.Messages) == 0 || r.Messages[0].Status != "ok" || r.Collection == nil {
+		return nil, fmt.Errorf("biorxiv API 报错或响应缺少结果列表")
 	}
 	papers := make([]model.Paper, 0, len(r.Collection))
 	for _, e := range r.Collection {
@@ -133,7 +147,7 @@ func parseBiorxivJSON(data []byte, server string) ([]model.Paper, error) {
 			Source:   server,
 			DocType:  DocTypePreprint,
 		}
-		if doi := strings.TrimSpace(e.Published); strings.HasPrefix(doi, "10.") && strings.Contains(doi, "/") {
+		if doi := model.NormalizeDOI(e.Published); strings.HasPrefix(doi, "10.") && strings.Contains(doi, "/") {
 			p.PublishedDOI = strings.ToLower(doi)
 		}
 		if p.DOI != "" {

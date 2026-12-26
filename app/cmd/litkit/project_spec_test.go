@@ -162,3 +162,33 @@ func TestWorkflowSummaryExport(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitSelectionScope(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "draft.md")
+	if err := os.WriteFile(p, []byte("[待引证]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newRootCmd(&deps{cfg: &config.Config{WorkDir: dir}, store: newTestStoreCmd(t)})
+	cmd.SetArgs([]string{"verify", p, "--rule", "R5.2", "--strict", "--no-md"})
+	out := captureStdout(t, func() {
+		if err := cmd.Execute(); exitCodeOf(err) != 1 {
+			t.Errorf("expected review, got %v", err)
+		}
+	})
+	for _, want := range []string{"scope", "builtin", "draft", "skipped", "R5.2", "final", "manual_review"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in %s", want, out)
+		}
+	}
+}
+
+func TestScoringWarningsNeedReview(t *testing.T) {
+	for _, item := range []lint.CitationRelevanceItem{{LowScore: true}, {LowConsensus: true}} {
+		r := lint.Report{Passed: true, ExitHint: "pass", CitationRefs: &lint.CitationRelevanceReport{Enabled: true, Scored: 1, Total: 1, Results: []lint.CitationRelevanceItem{item}}}
+		checkCoverage(&r, true)
+		if r.Passed || r.ExitHint != "manual_review" || len(r.ManualChecklist) == 0 {
+			t.Error(r)
+		}
+	}
+}

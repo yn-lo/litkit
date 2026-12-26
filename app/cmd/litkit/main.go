@@ -52,6 +52,11 @@ func isUsageError(err error) bool {
 	return strings.HasPrefix(s, "unknown command") ||
 		strings.Contains(s, "arg(s)") ||
 		strings.HasPrefix(s, "unknown flag") ||
+		strings.HasPrefix(s, "unknown shorthand flag") ||
+		strings.HasPrefix(s, "if any flags in the group [") ||
+		strings.HasPrefix(s, "at least one of the flags in the group [") ||
+		strings.HasPrefix(s, "required flag") ||
+		(strings.HasPrefix(s, "invalid argument ") && strings.Contains(s, " flag: ")) ||
 		strings.Contains(s, "flag needs an argument")
 }
 

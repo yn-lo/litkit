@@ -2,7 +2,7 @@
 -- 模型以 .sql 文件统一管理：internal/storage 在 Open 时幂等执行（CREATE TABLE IF NOT EXISTS）。
 
 -- papers 论文总表（FR-LIB-01/03）。
--- 每篇论文一条记录；dedup_key 唯一（DOI > title+authors > paper_id 三级，FR-SEARCH-02 语义入库）。
+-- 每篇论文一条记录；dedup_key 唯一（DOI > PMID > arXiv > 唯一短键，FR-SEARCH-02 语义入库）。
 -- cite_key 为 3-5 字母引用标识（FR-LIB-06），大小写不敏感，AI 引用的唯一入口。
 CREATE TABLE IF NOT EXISTS papers (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS papers (
     source     TEXT NOT NULL DEFAULT '',
     doc_type   TEXT NOT NULL DEFAULT '',
     url        TEXT NOT NULL DEFAULT '',
+    pdf_stamp  TEXT NOT NULL DEFAULT '',   -- 项目、文献、路径及内容的摘要
     pdf_url    TEXT NOT NULL DEFAULT '',   -- 全文可用的 PDF 直链（FR-FETCH-02）
     pmid       TEXT NOT NULL DEFAULT '',
     arxiv_id   TEXT NOT NULL DEFAULT '',
@@ -41,6 +42,15 @@ CREATE TABLE IF NOT EXISTS papers (
 CREATE INDEX IF NOT EXISTS idx_papers_doi     ON papers(doi);
 CREATE INDEX IF NOT EXISTS idx_papers_source  ON papers(source);
 CREATE INDEX IF NOT EXISTS idx_papers_title   ON papers(title);
+
+-- 旧稿仍可含已删除的键，不允许重新分配给别的文献。
+CREATE TABLE IF NOT EXISTS retired_cite_keys (
+    cite_key TEXT PRIMARY KEY COLLATE NOCASE
+);
+CREATE TRIGGER IF NOT EXISTS retire_cite_key AFTER DELETE ON papers
+BEGIN
+    INSERT OR IGNORE INTO retired_cite_keys VALUES (OLD.cite_key);
+END;
 
 -- paper_refs 引用标记表（FR-LIB-07）。
 -- 记录"手稿中哪句话引用哪篇文献"——由 verify 流程全量扫描手稿维护。

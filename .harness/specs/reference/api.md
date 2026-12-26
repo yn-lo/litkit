@@ -35,7 +35,7 @@ litkit search <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since 
 | `-y, --year` | 按著录年份精确过滤，优先于 `--since` 和 `--years`。限定时间范围时排除年份未知的记录 | 无 |
 | `--keep-no-abstract` | 保留无摘要结果，缺摘要条目不入库 | 关 |
 | `--allow-no-abstract` | 保留并允许缺摘要入库，和上一项互斥，`--no-store` 优先 | 关 |
-| `--record PATH` | 新建 JSON 文件，记录时间、查询、有效选项、失败源名、过滤数和结果元数据，不覆盖已有文件 | 关 |
+| `--record PATH` | 新建 JSON 文件，记录时间、版本、实际查询条件、窗口、过滤、失败与结果元数据，不覆盖已有文件 | 关 |
 | `--exclude` | 逗号分隔排除词：标题或摘要命中任一排除词即剔除（本地召回后筛查，先排除后入库） | 无 |
 | `--no-store` | 探索模式：只检索不入库，不分配 citeKey（无需工作目录/文献库）；确认相关后去掉本选项正式检索 | 关 |
 | `--full` | 输出完整元数据 + 完整错误（默认精简视图，FR-IFACE-02） | 关 |
@@ -51,10 +51,15 @@ litkit search <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since 
 > crossref（`has-abstract:true`）在服务端先过滤，避免「先按 `-n` 截断再本地过滤」导致整源为空。
 > `biorxiv`、`medrxiv` 仅对近期批次做本地筛选。可显式指定 `-s` 或加入项目白名单。arXiv 默认参与。核对单篇文献的版本与发表状态。
 
-输出：`{ total, sourceResults, filteredNoAbstract?, errors, papers[] }`
+输出：`{ total, sourceResults, filteredNoAbstract?, warnings?, errors?, papers[] }`
 
-默认 `sourceResults` 统计各源返回并经过年份筛选的候选数，`--full` 展开为候选数组。它不代表平台总命中数。`total` 与 `papers` 对应合并过滤后的结果。
-`filteredNoAbstract` 仅计合并后本地剔除的无摘要条目。还需检查排除词、时间窗口与 `errors`。当前有少数失败误报空结果的[已知情形](../plans/review-2026-12-26.md)。
+默认 `sourceResults` 统计各源经关键词、年份筛选和条数限制后的候选数，`--full` 展开为候选数组。它不代表平台总命中数。`total` 与 `papers` 对应合并过滤后的结果。
+`filteredNoAbstract` 仅计合并后本地剔除的无摘要条目。`warnings` 按源列出查询降级和窗口限制等提示。检查 `errors` 区分请求失败与零命中。部分源失败时退出 3，即使成功的源返回零条。全部源失败时退出 1。
+
+`--record` 可与 `--no-store` 配合。记录含 `time`（UTC）、`version`、`query`、`options`、`sources`、`failedSources`、`deduplicated`（合并消除数）、合并后过滤数 `filteredNoAbstract` 和 `filteredExcluded`、`total` 及完整 `papers`。记录保留输入的检索词，请勿在检索词中放入个人信息或凭据。
+
+- `sources` 按源列出实际 `mode`、查询参数 `parameters`（不含配置的密钥或联系邮箱）、请求窗口 `window`、上游报告总数 `upstreamTotal`（未知为 null）、本次返回量 `returned`、达到窗口或截断标记 `limitReached`，以及可选的 `warnings` 和精简 `error`。
+- 各源 `filteredKeyword`、`filteredYear`、`filteredLimit` 为本地筛选计数。源内 `filteredNoAbstract` 和 `filteredExcluded` 按合并前候选计算，跨源可能补齐摘要，不能直接相加推算最终结果。默认近 3 年、每源 5 条适合试词，综述应另行核对时间和覆盖范围。
 
 ```
 litkit init --type review|empirical|qualitative|book|proposal --lang zh|en [--force] [--journal NAME] [--subtype NAME] [--study-facts] [--full]
@@ -109,6 +114,8 @@ litkit metadata <id_type> <identifier>
 
 `title` 从 Crossref 前 5 条候选中匹配完整标题（忽略大小写及空白差异）。没有唯一匹配时输出 `null`，手稿中的对应占位符列入 `unresolved`。模糊查找用 `search`，同名文献用 DOI、PMID 或 arXiv ID 区分。
 
+反查与检索共用各源凭据及进程内限速。指定 arXiv 版本号时只接受对应版本。上游明确关联的正式版 DOI 放入预印本的 `publishedDoi`，正式版须另行核对。团体署名整体保留在作者的 `family` 中。PubMed 分节摘要保留分节信息，PubMed 与 Crossref 的常见上下标和比较符号按文本呈现。
+
 ```
 litkit fetch <cite_key|doi>
 ```
@@ -117,7 +124,7 @@ litkit fetch <cite_key|doi>
 |---|---|
 | `<cite_key\|doi>` | 3–5 字母引用标识或 DOI；论文须已入库 |
 
-输出：`{ citeKey, pdfPath?, fulltext, via }`，via = `cache` \| `unpaywall` \| `scihub`。缓存命中且本地 PDF 仍在时一并返回 `pdfPath`。
+输出 `{ citeKey, pdfPath?, fulltext, via, warning? }`，`via` 取 `cache`、`unpaywall` 或 `scihub`。仅在项目库、文献、路径和 PDF 内容与下载记录相符时返回缓存路径。旧库无凭证、文件已替换或同名文件无法核实时保留文件，若有缓存文本则返回文本和 `warning`，否则报错。文件缺失时仍可使用已有缓存文本。
 流程：Unpaywall 按 DOI 解析 OA PDF（需 `LITKIT_UNPAYWALL_EMAIL`），按直链优先顺序最多尝试 5 个不同地址，全部失败后才考虑 Sci-Hub
 兜底（默认关闭，显式设置 `LITKIT_SCI_HUB_URL` 后可用）→ PDF 落盘
 `<WORK_DIR>/downloads/<citeKey>.pdf` → 抽取全文缓存入库（`papers.fulltext`）。
@@ -151,7 +158,9 @@ litkit manuscript <draft.md> [--type TYPE] [--lang zh|en] [-s style] [--preview]
 
 产物：`{base}_{ts}.md`（正文 + 文末参考文献列表）+ `{base}_{ts}.bib` + `{base}_{ts}.ris` + `{base}_{ts}.restore.json`（草稿还原映射）+（可选）`{base}_{ts}.docx`；`--preview` 时额外产出 `{base}_{ts}.preview.md`。`ts` 为时间戳（精确到毫秒，统一格式 `20060102_150405_000`），`base` 为输入文件名去除扩展名。所有产物共用一个时间戳。若同名批次已存在，依次顺延毫秒。
 
-正式引用样式统一由 CSL 引擎渲染（内置样式经 `go:embed` 随二进制分发）。裸句柄支持单引 `[@AAA]` 和组合 `[@AAA,BBB]`；同一行仅隔空格或制表符的引用作为一个引用簇交给 CSL 排序/合并（GB/T 如 `[1-3]`，APA 如 `(A, 2020; B, 2021)`）。带前缀的 `[@title:...]` 等标识符中的逗号保留原义。行内代码、围栏代码与缩进代码区域保持字面量，不解析其中的占位符；同一 token 在一次解析中只反查一次。多文件产物采用暂存后提交，写入失败时保留已有产物并清理临时文件。
+正文、段落续行、表格及附录的引用均参与核验、索引与排版。参考文献节止于下一处同级或更高级标题。YAML 头、代码块、行内代码及转义示例 `\[@AAA]` 保持原样。裸键支持 `[@AAA]`、`[@AAA,BBB]` 和同一行相邻引用。CSL 可将多个引用合并成一簇。反查标识符中的逗号保留原义，同一标记只反查一次，按入库合并后的记录统一著录。
+
+`unresolved` 保留去重列表。`unresolvedDetails` 逐处给出 `token`、`line` 和 `column`（原稿行、字符列均从 1 起算）及 `reason`。原因包括未闭合 `unclosed`、结构损坏 `malformed`、本地未命中 `not_found`、无法反查 `not_resolved`、反查未命中或歧义 `not_found_or_ambiguous`、缺摘要 `no_abstract`、身份冲突 `identity_conflict`。命中题名或保留已有文献表时，阅读 `warnings` 提示并人工复核。交换文件中省略的摘要见下文 `omittedAbstracts`。
 
 ```
 litkit restore <formatted.md> [--map PATH] [-o PATH]
@@ -162,7 +171,7 @@ litkit restore <formatted.md> [--map PATH] [-o PATH]
 | `--map` | 还原映射路径（由 `litkit manuscript` 同批生成） | 与投稿版同名 `.restore.json` |
 | `-o, --output` | 草稿输出路径（已存在时拒绝覆盖） | `<输入名>.draft.md` |
 
-> 用投稿版同批的 `.restore.json` 把渲染后的 `[1]` / `(Author, Year)` 原位换回 `[@citeKey]` 等原始占位符，并丢弃文末参考文献列表，逐字节还原草稿正文。
+> 用投稿版同批的 `.restore.json` 把渲染后的 `[1]` / `(Author, Year)` 原位换回 `[@citeKey]` 等原始占位符，仅去除本次自动追加的参考文献，逐字节还原草稿。保留的原有文献表和附录也会还原。
 > 映射按投稿版 SHA256 锚定：`formatted.md` 被改动过则拒绝还原。旧版本生成、缺少映射文件的投稿版无法精确还原，需用草稿重新生成。输出 JSON：`{draft, map, citations}`。
 
 ```
@@ -178,6 +187,7 @@ litkit styles export <name> [-o dir]
 | `export` | 将内置样式导出为 `<name>-custom.csl`（内置名保留，不覆盖） | `WORK_DIR/styles` |
 
 > 内置样式：`gb7714-2025`、`apa`、`ieee`。用户样式放入 `WORK_DIR/styles/`，以文件名 stem 引用（如 `journal-x.csl` → `--style journal-x`）。
+> 内置 APA 为精简样式，覆盖常见文献著录。期刊有特殊稿约时用 `-s` 指定相应的完整 CSL 并核对成稿。
 > 内置名保留：用户目录中的同名文件不会覆盖内置样式，只在 `styles list` 中标记冲突。
 
 ```
@@ -196,7 +206,9 @@ litkit export [papers.json | -] [--keys K1,K2 | --all] [--strict] [-f bibtex|ris
 
 > 数据源三选一：`<papers.json>`（数组或 `{"papers":[...]}`；`-` 读 stdin）、
 > `--keys`（从本地库按 citeKey 取）、`--all`（导出全库）。
-> 精简 JSON 根据 citeKey 回查本地库并核对题名、第一作者、年份、摘要与期刊。无法确认匹配时须提供原项目 `--full` 输出。`--keys` 遇缺失返回 `missing`，加 `--strict` 则退出 1，内容为空。
+> 精简 JSON 根据 citeKey 回查本地库并核对题名、第一作者、年份、摘要与期刊。提供文献类型、DOI、关联正式版 DOI 或摘要来源时也会核对。无法确认匹配时须提供原项目 `--full` 输出。`--keys` 遇缺失返回 `missing`，加 `--strict` 则退出 1，内容为空。
+> JSON 输入中同键记录仅在内容一致时合并，冲突退出 2。跨项目先核对完整元数据，再分配唯一键或移除短键。无键同题记录分别保留。`count` 对应生成的实际条数。若 CSL 生成的书目条数与登记数不同，则报错并中止。
+> `export` 和 `manuscript` 的 BibTeX、RIS 仅将标为 `original` 或已知学术源提供的摘要写入标准摘要字段。省略的概述与来源不明的摘要列在 `omittedAbstracts` 中，含 `index`（从 1 起的交换文件条目序号）、可选 `citeKey` 和 `source`（`ai`、`manual` 或 `unknown`）。没有摘要的记录不列入该字段，书目照常导出。
 > `text` 格式与 manuscript 均优先使用 `-s`，其次取 `--type/--lang` 匹配的项目 `citation.style`（相对路径基于工作目录）。无规范时文本导出默认 APA。输出：`{ format, count, content }`。
 
 ```
@@ -210,12 +222,12 @@ litkit lib add <metadata.json | -> [--doi <DOI> | --pmid <PMID> | --arxiv <ID>] 
 > **可选**：`authors`（字符串数组 `["张三"]` 或对象数组 `[{"family","given"}]`）、
 > `year`、`venue`、`doi`、`pmid`、`arxivId`、`url`、`docType`、`volume`、`number`、`pages`、`publisher`、`city`、`institution`、`accessDate`（网页 [EB/OL] 访问日期）。
 > **模式 2：`--doi` / `--pmid` / `--arxiv` 反查入库**（CrossRef / PubMed efetch / arXiv；三者互斥）。
-> DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘要）；PMID 走 efetch（含摘要与卷期页）。
+> DOI 反查缺摘要时尝试从 OpenAlex 补齐，须 DOI 一致、类型已知且版本相容。PMID 走 efetch（含摘要与卷期页）。
 > 两种模式默认都要求摘要（`--require-abstract`），缺失时退出 2。可显式使用 `--allow-no-abstract` 或 `--require-abstract=false` 放宽。
 > `lib get` 和完整元数据中可用 `abstractSource`、`authorsSource`、`yearSource` 核对字段来源。旧数据来源不明时省略。上游提供预印本正式版 DOI 时输出 `publishedDoi`，保留两个版本的独立身份。
 > 同一 DOI（无 DOI 时优先核对 PMID 和 arXiv ID，最后按题名与第一作者签名或源 ID 回退）重复录入时更新字段、保留原 citeKey（`inserted=false`）。
-> 默认保留已有非 AI 摘要及较长作者列表，手动导入时用 `preserved` 列出已拦截的降级字段。手动导入 JSON 可加 `--replace-metadata` 显式允许 AI 摘要和较短作者列表覆盖。标识符冲突仍须核对。
-> 缺失元数据保留已有值；无 DOI 条目补充 DOI 时沿用原 citeKey。题名或源 ID 更新时同步更新有效去重键。不同 DOI 不合并，标题回退匹配多条记录时拒绝更新，需提供 DOI 明确身份。
+> 默认禁止用人工概述或 AI 摘要覆盖原摘要，保留较长作者列表，手动导入时用 `preserved` 列出已拦截的降级字段。手动导入 JSON 可加 `--replace-metadata` 显式允许人工概述、AI 摘要和较短作者列表覆盖。标识符冲突仍须核对。
+> 缺失字段保留已有值。先核对 DOI、PMID、arXiv ID 及版本。同题缺共同标识时还需摘要或作者、出版年与载体等证据相符。证据不足保留独立记录，多候选或强标识与版本冲突时拒绝更新。同一文献补全 DOI 沿用原键。
 > 手动录入 `source=manual`；DOI 反查 `source=crossref`，可用 `lib list --source` / `lib stats` 区分。
 > 输出：`{ added, papers: [{ citeKey, title, inserted }] }`（`--doi` 单条为 `{ citeKey, title, inserted }`）。
 
@@ -223,7 +235,9 @@ litkit lib add <metadata.json | -> [--doi <DOI> | --pmid <PMID> | --arxiv <ID>] 
 litkit lib get <cite_key> [cite_key ...]
 ```
 
-> 按一个或多个 3 字母 citeKey 查询库内文献条目（大小写不敏感），返回**完整元数据（含摘要）**（AI 取引用详情用，FR-LIB）。
+> `lib search` 支持题名、作者、摘要子串及 DOI、PMID、arXiv ID 精确匹配，可用 DOI 解析器 URL 或 `PMID:`、`arXiv:` 前缀。
+>
+> `lib get` 按一个或多个 3 至 5 字母 citeKey 查询库内文献条目（大小写不敏感），返回**完整元数据（含摘要）**（AI 取引用详情用，FR-LIB）。
 > 未命中的键放入 `missing` 字段，命中的按输入顺序去重后放 `papers`。
 > 输出：`{ papers: [ Paper... ], missing: [ citeKey... ] }`。
 
@@ -231,8 +245,8 @@ litkit lib get <cite_key> [cite_key ...]
 litkit lib rm <cite_key>
 ```
 
-> 删除一篇论文及其引用标记，并清理其已下载的 PDF（`<DOWNLOAD_DIR>/<citeKey>.pdf`，见 `LITKIT_FETCH_DOWNLOAD_DIR`）。
-> 输出：`{ citeKey, removed, pdfRemoved }`（`pdfRemoved=false` 表示未找到对应 PDF，不影响条目删除）。
+> 删除条目、引用标记和关联缓存。删除前在 stderr 提示已有索引的引用数量。删除后短键停用。仅清理本项目下载且路径、内容和文献身份均核实的 PDF。
+> 输出：`{ citeKey, removed, pdfRemoved }`（`pdfRemoved=false` 表示文件缺失、无法确认归属或清理失败，后两种情况在 stderr 提示）。
 
 ```
 litkit lint init [project_dir] [--force] [--lang zh|en] [--type review|empirical|qualitative|book|proposal] [--journal NAME]
@@ -255,13 +269,14 @@ litkit rules
 > 纯查询命令，不依赖工作目录/文献库。
 
 ```
-litkit fix <file.md> [file2.md ...] [--rule R3.1,R3.2] [--skip R2.1] [--dry-run] [--backup]
+litkit fix <file.md> [file2.md ...] [--lang zh|en] [--type review|empirical|qualitative|book|proposal] [--rule R3.1,R3.2] [--skip R2.1] [--dry-run] [--backup]
 ```
 
 | 参数 | 说明 | 默认 |
 |---|---|---|
 | `<file.md> ...` | 待修正 Markdown 文件（支持多文件，原地覆盖） | 必填 |
-| `--dry-run` | 只返回预计修改的文件和规则计数，不写稿件或备份 | 关 |
+| `--lang` / `--type` | 写作语言与论文类型，规范选择与 verify 相同 | 自动匹配 |
+| `--dry-run` | 预览修正计数、行号和逐行修改前后内容，不写稿件或备份 | 关 |
 | `--backup` | 改动前复制原始字节至同目录 `<文件名>.bak`，备份存在则停止该文件写入 | 关 |
 | `--rule` | 仅修正指定规则（逗号分隔） | 全部可修规则 |
 | `--skip` | 跳过指定规则（逗号分隔） | 无 |
@@ -275,7 +290,8 @@ litkit fix <file.md> [file2.md ...] [--rule R3.1,R3.2] [--skip R2.1] [--dry-run]
 > 加粗标记（R1.4）、标题冒号（R7.1）、标题末尾标点（R1.2）、引用位置（R6.1）。
 > 保留 YAML 头部、表格、参考文献节、反引号/波浪号代码围栏、缩进代码块、行内代码（含跨行跨度）、URL、链接目标、引用式链接定义和 HTML 标签；仅修正这些区域之外的正文。
 > 语义/结构类规则不可自动修（`litkit rules` 可查全部规则，`fixable=true` 才可修）。
-> 输出：`{ files: { "<path>": { applied: { "R3.1": 1, ... } } } }`（applied = 规则 ID → 修正行数）。
+> 保护引用标记、DOI、PMID 和 arXiv 标识，标题中的时间与比例保留冒号。R6.1 仅自动移动段末句号后的引用组，归属不明时保留原位并列入 `review`。
+> 输出 `{spec, lang, paperType, dryRun, files: {"<path>": {applied, changes, review}}}`。`applied` 按规则统计修正行数，预览时 `changes` 列出 `{line, before, after}`。没有改动和待复核项的文件省略。
 
 ```
 litkit verify <file.md> [file2.md ...] [--lang zh|en] [--mode chapter|draft|final] [--type review|empirical|qualitative|book|proposal] [--rule R2.1,R7.1] [--skip R4.2] [--check CAT] [--skip-check CAT] [--aggregate] [--report json|citation-refs] [--md PATH] [--no-md] [--strict]
@@ -296,40 +312,45 @@ litkit verify <file.md> [file2.md ...] [--lang zh|en] [--mode chapter|draft|fina
 | `--strict` | 需人工复核或撤稿检查存在跳过项时也返回 1 | 关 |
 | `--no-md` | 不生成人类可读报告（与 `--md` 同时给出时以 `--no-md` 为准） | 关 |
 
-> 需要工作目录（默认当前目录；读取 `.litkit/<type-lang>/manuscript-spec.yaml` 阈值配置）。显式类型/语言不会被自动检测覆盖；文件缺失时使用匹配预设，无可用预设（如 book/en）或规范文件无效时返回错误。
+> `verify` 和 `fix` 在工作目录下匹配 `.litkit/<type-lang>/manuscript-spec.yaml`。已有项目规范或初始化清单时必须唯一匹配，缺失或多份匹配均报参数错误。独立文稿使用匹配的内置预设，默认 empirical/zh。无可用预设或规范无效时返回错误。
 > 查库类附加检查（R5.6 引用存在 / R5.7 撤稿 / R5.8 时效 / R5.9 自引）已纳入规则列表，归属 citation 类别，draft 起启用；同样遵循 `--rule`/`--skip` 和 `--check`/`--skip-check` 筛选：局部验证（如 `--rule R3.1` 或 `--check punctuation`）不会被缺失引用阻断。
 > 规则的默认检查方式见 `litkit rules`。最终判定以命中项的 `level` 为准。
 > spec 的 `skip_rules` 字段可永久跳过指定规则（等效每次 `--skip`）。
 > 模式递增：chapter → draft → final，高模式包含低模式全部规则。
 > R5.2（`[待引证]` 占位符）仅在 final 模式判违规：chapter/draft 阶段为"证据不足待补文献"的合法中间态；
 > R5.4（`[TODO]`/`[TBD]` 待办标记）draft 起即违规。
-> Markdown 分段：排除代码块/参考文献/表格后检查 Body。
+> `chapter` 允许独立章节从中间编号开始。全文章节完整性 R1.5 从 `draft` 启用。表格参与引用与占位符检查，代码及参考文献区不作正文检查。
+> `scope` 记录实际使用的规范路径或 `builtin`、模式、是否合并及已执行的 `rules`。非 final 或有筛选、禁用规则时 `partial=true`。指定或禁用的规则未运行时查看 `skipped`。零规则执行需人工复核。
+> `endnote` 模式下 R10.3 检查文末编号、空条目和重复条目。`endnotes` 按 `{file,line}` 列出需人工核对文献身份、撤稿状态及论断对应关系的条目。
 
 输出：
 
 ```json
 {
+  "scope": {
+    "mode": "draft", "lang": "zh", "paperType": "empirical", "spec": "builtin",
+    "aggregate": false, "partial": true, "rules": ["R2.1", "R3.1"],
+    "skipped": {"R5.2": "从 final 模式启用"}
+  },
   "files": [
     {
       "path": "chapter1.md",
       "violations": [
         { "ruleId": "R3.1", "line": 42, "problem": "...", "suggestion": "...", "fixable": true },
-        { "ruleId": "R2.1", "line": 55, "problem": "...", "suggestion": "..." }
+        { "ruleId": "R2.1", "line": 55, "problem": "...", "suggestion": "...", "fixable": true }
       ]
     }
   ],
   "passed": false,
   "exitHint": "fix_and_rerun",
-  "fixHint": "1 处可自动修正，先运行：litkit fix chapter1.md",
+  "fixHint": "2 处可自动修正，先预览修改 litkit fix --lang zh --type empirical --dry-run chapter1.md",
   "manualChecklist": ["数据一致性：核对正文数据与表格/图片是否一致", "术语缩写：核对缩写首次出现是否给出全称"],
-  "recency": { "total": 24, "within5": 15, "over5": 9, "over10": 3, "recentRatio": 0.625 },
   "reportPath": "outputs/verify-report.md"
 }
 ```
 
 `fixable`（violation 级）：该违规可由 `litkit fix` 自动修正（字符级确定性替换）。
-`fixHint`（报告级）：仅存在可自动修正的违规时输出，直接给出下一步命令——
-AI 应先跑 `litkit fix` 再重跑 verify，不要逐行手改标点。
+`fixHint` 仅在存在可修项时给出预览命令。核对改动后按需加 `--backup` 写回，再重跑 verify。
 `reportPath`（报告级）：本次自动生成的人类可读 Markdown 报告路径（默认覆盖写
 `<WORK_DIR>/outputs/verify-report.md`，含正文字数/摘要字数/章节字数、按类别分组的违规明细、
 引用时效与人工核对清单）；`--no-md` 或写盘失败时省略。报告只做事实呈现，判定以本 JSON 为准。
@@ -337,10 +358,10 @@ AI 应先跑 `litkit fix` 再重跑 verify，不要逐行手改标点。
 R5.6 启用或明确请求评分时，按文件重建本地引用索引，含表格引用。清空引用时删除旧关系。仅显式请求评分且启用模型时会向模型发送引用句和摘要。空占位符及空成员在 R5.1 下报错，严格排版也拒绝输出。
 
 `pendingIdentifiers` 为尚需反查的去重占位符数。启用相关引用检查时，这些占位符要求人工复核，R5.7 将其计入 `skipped`。撤稿接口未命中或 DOI 不符计入 `unknown`。
-`citationRefs` 启用评分后报告 `total`、`scored`、`skipped`、`unconfirmed`，按引用句和 citeKey 组合计数。无摘要和 AI 摘要不评分，`skippedAI` 为其中 AI 摘要数量。成功模型数不足时 `insufficient=true`，不使用该项分数。请求评分但未启用或有缺口时提示人工复核。
+`citationRefs` 启用评分后报告 `total`、`scored`、`skipped`、`unconfirmed`，按引用句和 citeKey 组合计数。无摘要和 AI 摘要不评分，`skippedAI` 为其中 AI 摘要数量。成功模型数不足时 `insufficient=true`，不使用该项分数。请求评分但未启用、覆盖不足、低分（`lowScore`）或模型分歧大（`lowConsensus`）时均需人工复核。按 `results` 中的文件、行号、引用句和 citeKey 核对原文。
 
 `recency`（R5.8 引用时效两档统计，S 类提示，`total>0` 且已解析出年份时才输出）：
-- `total`：已解析出年份的被引文献总数（按 citeKey 去重）
+- `total`：已解析出年份的被引文献总数（按文献身份去重）
 - `within5`：距今 ≤ `warn_age_years`（默认 5）篇数
 - `over5`：距今 > `warn_age_years`（默认 5）篇数（含 `over10`）
 - `over10`：距今 > `max_age_years`（默认 10）篇数
@@ -348,6 +369,8 @@ R5.6 启用或明确请求评分时，按文件重建本地引用索引，含表
 - `note`：仅 `over5>0` 时输出，说明时效"仅报告，非建议替换"（经典或奠基性文献可按需保留）
 
 违规：距今 > `max_age_years`（默认 10）的逐篇报 R5.8；距今介于 `warn_age_years` 与 `max_age_years` 之间的按篇数聚合提示一条 R5.8（附近 5 年占比）。两者均属 S 类，默认提示复核，严格模式下需复核也会退出 1。
+
+R5.9 的自引比例按可查到的不同文献计算，要求完整姓名匹配，同姓不足以认定自引。
 
 | exitHint | 含义 |
 |---|---|
@@ -362,7 +385,9 @@ R5.6 启用或明确请求评分时，按文件重建本地引用索引，含表
 | 变量 | 必需 | 作用 |
 |---|---|---|
 | LITKIT_SEMANTIC_SCHOLAR_API_KEY | 可选 | Semantic Scholar 速率提升 |
-| LITKIT_PUBMED_API_KEY | 可选 | PubMed 速率提升（无 key 3 req/s，有 key 10 req/s） |
+| LITKIT_PUBMED_API_KEY | 可选 | PubMed 检索与反查，进程内每秒最多 2 次请求，配置后提升到 8 次 |
+| LITKIT_OPENALEX_API_KEY | 可选 | OpenAlex 检索与反查补摘要使用的 API key |
+| LITKIT_CONTACT_EMAIL | 可选 | 检索与反查时发给 PubMed（email）、Crossref 和 OpenAlex（mailto）的联系邮箱，独立于 Unpaywall |
 | LITKIT_IEEE_API_KEY | 二期激活 IEEE 必需 | 启用 IEEE 源 |
 | LITKIT_ACM_API_KEY | 二期激活 ACM 必需 | 启用 ACM 源 |
 | LITKIT_WORK_DIR | 可选 | 统一工作目录（库/输出默认在此），**默认当前目录**；不向父级继承。测试固化目录：`e:\Codes\litkit\workspace` |
@@ -372,14 +397,14 @@ R5.6 启用或明确请求评分时，按文件重建本地引用索引，含表
 | LITKIT_SCI_HUB_URL | 可选 | Sci-Hub 兜底镜像（默认关闭，FR-FETCH-03） |
 | LITKIT_FETCH_DOWNLOAD_DIR | 可选 | 全文 PDF 落盘目录（默认 <WORK_DIR>/downloads；`.env` 中的相对路径锚定该 `.env` 目录） |
 | LITKIT_HTTP_TIMEOUT_MS | 可选 | 单请求超时（默认 15000） |
-| LITKIT_HTTP_RETRIES | 可选 | 429/5xx 重试次数（默认 2） |
+| LITKIT_HTTP_RETRIES | 可选 | 无请求体 GET 遇 429/503 或暂时性网络故障时的重试次数（默认各 2 次，受时间预算限制） |
 | LITKIT_DEFAULT_MAX_RESULTS | 可选 | 每源默认检索条数（默认 5） |
 | LITKIT_DEFAULT_RECENT_YEARS | 可选 | 默认检索时间范围（最近 N 年，默认 3；0=不限） |
 | LITKIT_DEFAULT_SEARCH_MODE | 可选 | 默认检索等级（tiab / full，默认 tiab） |
 | LITKIT_SEARCH_TIMEOUT_MS | 可选 | 整体检索超时（默认 60000） |
-| LITKIT_SEARCH_SOURCES | 可选 | 默认检索源白名单（逗号分隔；空=全部注册源）；显式 `-s` 时覆盖 |
+| LITKIT_SEARCH_SOURCES | 可选 | 默认检索源白名单（逗号分隔，空时使用默认启用源），显式 `-s` 时覆盖 |
 | LITKIT_SEARCH_EXCLUDE_SOURCES | 可选 | 默认排除源（逗号分隔）；仅作用于未显式 `-s` 的检索 |
-| LITKIT_PROXY_URL | 可选 | 显式代理（http/https/socks5）；设置后所有外呼统一走代理；不设置则直连并尊重标准 HTTPS_PROXY 环境变量 |
+| LITKIT_PROXY_URL | 可选 | 显式代理支持 http、https、socks5 和 socks5h。无效时关闭外呼并保留本地功能。未配置时遵循系统代理环境变量 |
 | LITKIT_LLM_API_KEY | 引用评分必需（FR-LINT-08） | LLM 评分的全局 API key（回落值）。仅接受环境变量注入；`.litkit/verifier_models.json` 禁止明文 api_key |
 | LITKIT_LLM_BASE_URL | 可选 | 全局 LLM API base URL（回落值；JSON 每模型 base_url 优先） |
 | LITKIT_LLM_API_KEY_<模型ID> | 可选 | 按模型 env key；命名约定：模型 id 大写、非字母数字转下划线（如 deepseek-chat → LITKIT_LLM_API_KEY_DEEPSEEK_CHAT）；优先级：按模型 env > 全局 env |

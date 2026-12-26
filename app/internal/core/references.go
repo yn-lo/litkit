@@ -27,6 +27,29 @@ func RenderReferenceList(papers []model.Paper, style *csl.Style) (string, error)
 	return strings.Join(entries, "\n\n"), nil
 }
 
+// OmittedAbstract 标识交换文件未写入标准摘要字段的条目，Index 按输出顺序从 1 起算。
+type OmittedAbstract struct {
+	Index   int    `json:"index"`
+	CiteKey string `json:"citeKey,omitempty"`
+	Source  string `json:"source"`
+}
+
+// OmittedAbstracts 汇总非原文或来源不明的摘要。无摘要的条目无需报告。
+func OmittedAbstracts(ps []model.Paper) []OmittedAbstract {
+	var out []OmittedAbstract
+	for i, p := range ps {
+		if !p.HasAbstract() || p.HasOriginalAbstract() {
+			continue
+		}
+		source := strings.ToLower(strings.TrimSpace(p.AbstractSource))
+		if source != "manual" && source != "ai" {
+			source = "unknown"
+		}
+		out = append(out, OmittedAbstract{Index: i + 1, CiteKey: p.CiteKey, Source: source})
+	}
+	return out
+}
+
 // bibEntryType 文档类型 → BibTeX 条目类型。
 func bibEntryType(p model.Paper) string {
 	switch strings.ToLower(strings.TrimSpace(p.DocType)) {
@@ -158,8 +181,8 @@ func formatBibTeX(p model.Paper, key string) string {
 	writeBibField(&b, "publisher", escapeBibText(p.Publisher))
 	writeBibField(&b, "address", escapeBibText(p.City))
 	writeBibField(&b, "school", escapeBibText(p.Institution))
-	if ab := strings.TrimSpace(p.Abstract); ab != "" {
-		writeBibField(&b, "abstract", escapeBibText(ab))
+	if p.HasOriginalAbstract() {
+		writeBibField(&b, "abstract", escapeBibText(p.Abstract))
 	}
 	b.WriteString("}\n")
 	return b.String()
@@ -277,8 +300,8 @@ func FormatRIS(p model.Paper) string {
 	if t := risField(p.Title); t != "" {
 		b.WriteString("TI  - " + t + "\n")
 	}
-	if ab := risField(p.Abstract); ab != "" {
-		b.WriteString("AB  - " + ab + "\n")
+	if p.HasOriginalAbstract() {
+		b.WriteString("AB  - " + risField(p.Abstract) + "\n")
 	}
 	if v := risField(p.Venue); v != "" {
 		b.WriteString("JO  - " + v + "\n")

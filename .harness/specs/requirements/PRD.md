@@ -6,7 +6,7 @@ status: active
 owner: litkit-core
 ---
 
-> 本文定义产品目标与验收条件，含待实现项。已发布命令以 [CLI 契约](../reference/api.md) 为准，当前差距和复现方法见[需求审查](../plans/review-2026-12-26.md)。
+> 本文定义产品目标与验收条件，含待实现项。已发布命令以 [CLI 契约](../reference/api.md) 为准，修复前的差距和复现方法见[需求审查](../plans/review-2026-12-26.md)。
 
 ## 1. 项目概述
 
@@ -266,7 +266,7 @@ litkit 帮助国内护理、临床与人群研究写作者和 AI 助手，把研
 
 ### 7.2 环境变量
 
-项目级配置项见[现行接口](../reference/api.md)及[配置示例](../../../app/.env.example)。待接入的 `LITKIT_OPENALEX_API_KEY` 与 `LITKIT_CONTACT_EMAIL` 只用于可选额度与联系标识。接入时须覆盖默认检索、对应反查、错误脱敏与禁用路径，未接入前不指导用户设置。
+项目级配置项见[现行接口](../reference/api.md)及[配置示例](../../../app/.env.example)。`LITKIT_OPENALEX_API_KEY` 与 `LITKIT_CONTACT_EMAIL` 只用于可选额度与联系标识。默认检索、对应反查、错误脱敏与禁用路径均需验证。
 
 ## 8. 平台能力矩阵
 

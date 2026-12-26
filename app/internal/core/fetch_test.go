@@ -180,12 +180,7 @@ func TestFetch_LookupAcceptsThreeToFiveLetterCiteKeys(t *testing.T) {
 // ---- 抽取（FR-FETCH-05）----
 
 func TestExtractTextFromMinimalPDF(t *testing.T) {
-	f := &FulltextFetcher{downloadDir: t.TempDir()}
-	path := filepath.Join(t.TempDir(), "fixture.pdf")
-	if err := os.WriteFile(path, buildMinimalPDF("Hello PDF"), 0o600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	text, err := f.extractText(path)
+	text, err := extractText(buildMinimalPDF("Hello PDF"))
 	if err != nil {
 		t.Fatalf("extractText: %v", err)
 	}
@@ -196,12 +191,7 @@ func TestExtractTextFromMinimalPDF(t *testing.T) {
 
 // TestExtractText_CorruptPDFDoesNotPanic：畸形 PDF 应返回错误而非让进程崩溃。
 func TestExtractText_CorruptPDFDoesNotPanic(t *testing.T) {
-	f := &FulltextFetcher{downloadDir: t.TempDir()}
-	path := filepath.Join(t.TempDir(), "corrupt.pdf")
-	if err := os.WriteFile(path, []byte("%PDF-1.4\n1 0 obj\n<< >>\nendobj\ntrailer\n"), 0o600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	if _, err := f.extractText(path); err == nil {
+	if _, err := extractText([]byte("%PDF-1.4\n1 0 obj\n<< >>\nendobj\ntrailer\n")); err == nil {
 		t.Fatal("畸形 PDF 应返回错误")
 	}
 }
@@ -261,6 +251,20 @@ func TestFetch_UnpaywallDownloadsAndCaches(t *testing.T) {
 	}
 	if _, err := os.Stat(res.PdfPath); err != nil {
 		t.Fatalf("PDF 应已落盘：%v", err)
+	}
+	p, err := s.GetByCiteKey(citeKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp, err := s.PDFStamp(citeKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owned, err := RemoveOwnedPDF(env.fetcher.downloadDir, "different.db", p, stamp); err == nil || owned {
+		t.Fatal("deleted across projects")
+	}
+	if owned, err := RemoveOwnedPDF(env.fetcher.downloadDir, s.Path(), p, stamp); err != nil || !owned {
+		t.Fatalf("cleanup: %v", err)
 	}
 }
 
@@ -395,7 +399,7 @@ func TestDownloadPDF_SizeLimit(t *testing.T) {
 		pdfClient:   client.WithSSRFProtection("127.0.0.1"),
 		downloadDir: t.TempDir(),
 	}
-	_, err := f.downloadPDF(t.Context(), srv.URL+"/big.pdf", "abc")
+	_, err := f.downloadPDF(t.Context(), srv.URL+"/big.pdf")
 	if err == nil {
 		t.Fatal("超限 PDF 应报错")
 	}
@@ -414,7 +418,7 @@ func TestDownloadPDF_RejectsUnsafeTargets(t *testing.T) {
 		"http://user:pass@example.com/paper.pdf",
 	} {
 		t.Run(raw, func(t *testing.T) {
-			if _, err := f.downloadPDF(t.Context(), raw, "abc"); err == nil {
+			if _, err := f.downloadPDF(t.Context(), raw); err == nil {
 				t.Fatalf("不安全目标应被拒绝: %s", raw)
 			}
 		})
@@ -439,7 +443,7 @@ func TestDownloadPDF_RejectsRedirectToUnsafeTarget(t *testing.T) {
 		pdfClient:   client.WithSSRFProtection("127.0.0.1"),
 		downloadDir: t.TempDir(),
 	}
-	if _, err := f.downloadPDF(t.Context(), redirect.URL, "abc"); err == nil {
+	if _, err := f.downloadPDF(t.Context(), redirect.URL); err == nil {
 		t.Fatal("重定向到未授权回环地址应被拒绝")
 	}
 	if hit.Load() {
@@ -504,5 +508,45 @@ func TestWorkflowRetryOA(t *testing.T) {
 	res, err := env.fetcher.Fetch(t.Context(), insertPaper(t, s, "10.1/retry"))
 	if err != nil || res.Via != "unpaywall" || !strings.Contains(res.Fulltext, "Hello PDF") || env.sciCount != 0 {
 		t.Errorf("failed OA fallback: %+v %v", res, err)
+	}
+}
+
+func TestFetchPreservesUnknownPDF(t *testing.T) {
+	s := newFetchTestStore(t)
+	f := newFetchTestEnv(t, s).fetcher
+	k := insertPaper(t, s, "10.1/oa")
+	path := PDFPath(f.downloadDir, k)
+	if err := os.MkdirAll(f.downloadDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Fetch(t.Context(), k); err == nil {
+		t.Error("accepted unrelated PDF")
+	}
+	if data, _ := os.ReadFile(path); string(data) != "other" {
+		t.Fatal("overwrote unrelated file")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.Fetch(t.Context(), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, moved := range []bool{false, true} {
+		data := []byte("replaced")
+		if moved {
+			f.downloadDir = t.TempDir()
+			data = buildMinimalPDF("Hello PDF")
+		}
+		if err := os.WriteFile(PDFPath(f.downloadDir, k), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.Fetch(t.Context(), k)
+		if err != nil || got.PdfPath != "" || got.Fulltext != res.Fulltext {
+			t.Fatalf("unverified file %v %v", got, err)
+		}
 	}
 }

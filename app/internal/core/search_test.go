@@ -147,12 +147,12 @@ func TestSearch_DedupByDOI(t *testing.T) {
 }
 
 func TestSearch_DedupByTitleWhenNoDOI(t *testing.T) {
-	// 两个源返回同标题（无 DOI），应合并为一条
+	// 两个源返回同标题、相同摘要（无 DOI），应合并为一条
 	srcA := &fakeSource{name: "alpha", hasAbstract: true, papers: []model.Paper{
 		{Title: "Same Title", Abstract: "abs-a", Source: "alpha"},
 	}}
 	srcB := &fakeSource{name: "beta", hasAbstract: true, papers: []model.Paper{
-		{Title: "  Same  Title  ", Abstract: "abs-b", Source: "beta"}, // 归一化后应相同
+		{Title: "  Same  Title  ", Abstract: "abs-a", Source: "beta"}, // 归一化后应相同
 	}}
 	reg := newFakeRegistry(srcA, srcB)
 	s := NewSearcher(reg, nil, 0, 0)
@@ -711,5 +711,37 @@ func TestWorkflowSearchIdentity(t *testing.T) {
 	ps := dedupPapers([]model.Paper{{Title: "Editorial", PMID: "1"}, {Title: "Editorial", PMID: "2"}, {Title: "Editorial", PMID: "1", DOI: "https://doi.org/10.1/X"}, {DOI: "10.1/x", Title: "Updated"}})
 	if len(ps) != 2 || ps[0].DOI != "10.1/x" {
 		t.Errorf("unexpected identity resolution: %+v", ps)
+	}
+}
+
+func TestSearchSeparatesWeakIdentityAndVersions(t *testing.T) {
+	p := model.Paper{Title: "Editorial", Authors: []model.Author{{Family: "Smith"}}, Year: 2020, Venue: "A", PMID: "123", Abstract: "first"}
+	q := p
+	q.PMID, q.DOI, q.Year, q.Abstract = "", "10.1/x", 2025, "second"
+	pre := q
+	pre.DocType = model.DocTypePreprint
+	for _, ps := range [][]model.Paper{{q, p, pre}, {pre, p, q}} {
+		if got := dedupPapers(ps); len(got) != 3 {
+			t.Errorf("merged versions: %+v", got)
+		}
+	}
+}
+
+func TestSearchReturnsPreservedMetadata(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "litkit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	p := model.Paper{Title: "Study", Source: "pubmed", Abstract: "original", DOI: "10.1/test", Authors: []model.Author{{Family: "Lee"}, {Family: "Smith"}}}
+	key, _, err := store.UpsertPaper(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.AbstractSource, p.Abstract, p.Authors = "manual", "summary", p.Authors[:1]
+	src := &fakeSource{name: "test", hasAbstract: true, papers: []model.Paper{p}}
+	res, err := NewSearcher(newFakeRegistry(src), store, 0, 0).Search(t.Context(), "test", SearchOptions{})
+	if err != nil || len(res.Papers) != 1 || res.Papers[0].CiteKey != key || res.Papers[0].Abstract != "original" || len(res.Papers[0].Authors) != 2 {
+		t.Errorf("search diverged from library: %+v %v", res.Papers, err)
 	}
 }

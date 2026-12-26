@@ -29,8 +29,28 @@ type Options struct {
 	SkipCategories []Category // --skip-check 跳过指定检查类别
 }
 
+// VerificationScope 说明本次实际执行的规则和显式请求未执行的原因。
+type VerificationScope struct {
+	Mode      Mode              `json:"mode"`
+	Lang      string            `json:"lang"`
+	PaperType string            `json:"paperType"`
+	Spec      string            `json:"spec,omitempty"`
+	Aggregate bool              `json:"aggregate"`
+	Partial   bool              `json:"partial"`
+	Rules     []string          `json:"rules"`
+	Skipped   map[string]string `json:"skipped,omitempty"`
+}
+
+// Endnote 标记没有内联句柄、需要作者核对的文末条目。
+type Endnote struct {
+	File string `json:"file"`
+	Line int    `json:"line"`
+}
+
 // Report 多文件验证汇总。
 type Report struct {
+	Scope              VerificationScope        `json:"scope"`
+	Endnotes           []Endnote                `json:"endnotes,omitempty"`
 	Files              []FileReport             `json:"files"`
 	Passed             bool                     `json:"passed"`
 	ExitHint           string                   `json:"exitHint"` // "pass" / "fix_and_rerun" / "manual_review"
@@ -151,13 +171,57 @@ func (r Rule) AppliesTo(lang, paperType string) bool {
 	return langOK(r, lang) && typeOK(r, paperType)
 }
 
-// ruleEnabled 统一纯规则与查库/联网规则的筛选条件。
-func ruleEnabled(rule Rule, opts Options) bool {
-	return rule.AppliesTo(opts.Lang, opts.PaperType) &&
-		modeRank(rule.From) <= modeRank(opts.Mode) &&
-		(len(opts.Only) == 0 || contains(opts.Only, rule.ID)) && !contains(opts.Skip, rule.ID) &&
-		(len(opts.OnlyCategories) == 0 || categoryIn(opts.OnlyCategories, rule.Category)) &&
-		!categoryIn(opts.SkipCategories, rule.Category)
+// 规则执行和范围报告共用一套过滤条件。
+func skipReason(rule Rule, opts Options) string {
+	switch {
+	case len(opts.Only) > 0 && !contains(opts.Only, rule.ID):
+		return "未指定此规则"
+	case len(opts.OnlyCategories) > 0 && !categoryIn(opts.OnlyCategories, rule.Category):
+		return "未指定此类别"
+	case contains(opts.Skip, rule.ID) || categoryIn(opts.SkipCategories, rule.Category):
+		return "命令行或项目规范已禁用"
+	case !rule.AppliesTo(opts.Lang, opts.PaperType):
+		return "不适用于当前语言或文种"
+	case modeRank(opts.Mode) < modeRank(rule.From):
+		return "从 " + string(rule.From) + " 模式启用"
+	}
+	return ""
+}
+
+func unavailableRule(rule Rule, spec *ManuscriptSpec, store *storage.Store, resolver RetractionResolver) string {
+	switch {
+	case rule.Check == nil && store == nil:
+		return "未连接文献库"
+	case rule.ID == ruleRetracted && resolver == nil:
+		return "撤稿查询不可用"
+	case rule.ID == ruleSelfCite && !spec.Citation.HasSelfCite():
+		return "未配置自引作者"
+	case rule.ID == ruleEndnote && spec.CitationMode != CitationModeEndnote:
+		return "仅适用于 endnote"
+	case rule.ID == "R10.2" && len(spec.SectionLimits) == 0:
+		return "未配置章节字数区间"
+	case rule.ID == "R7.3" && len(spec.ForbiddenTerms) == 0:
+		return "未配置禁用字词"
+	}
+	return ""
+}
+
+func scopeFor(spec *ManuscriptSpec, opts Options, store *storage.Store, resolver RetractionResolver) VerificationScope {
+	sc := VerificationScope{Mode: opts.Mode, Lang: opts.Lang, PaperType: opts.PaperType, Aggregate: opts.Aggregate,
+		Partial: opts.Mode != ModeFinal || len(opts.Only)+len(opts.Skip)+len(opts.OnlyCategories)+len(opts.SkipCategories) > 0,
+		Rules:   []string{}, Skipped: map[string]string{}}
+	for _, rule := range AllRules() {
+		reason := skipReason(rule, opts)
+		if reason == "" {
+			reason = unavailableRule(rule, spec, store, resolver)
+		}
+		if reason == "" {
+			sc.Rules = append(sc.Rules, rule.ID)
+		} else if contains(opts.Only, rule.ID) || contains(opts.Skip, rule.ID) || categoryIn(opts.OnlyCategories, rule.Category) || categoryIn(opts.SkipCategories, rule.Category) {
+			sc.Skipped[rule.ID] = reason
+		}
+	}
+	return sc
 }
 
 // Run 对单个 Source 执行验证（纯函数，无 IO）。
@@ -168,20 +232,28 @@ func Run(src *Source, spec *ManuscriptSpec, opts Options) FileReport {
 	checkSrc.Body = markdownTextForCheck(src.Body)
 	citations := src.CitationSource()
 	for _, rule := range AllRules() {
-		if rule.Check == nil || !ruleEnabled(rule, opts) {
+		if rule.Check == nil || skipReason(rule, opts) != "" {
 			continue
 		}
 		view := &checkSrc
-		if rule.ID == rulePlaceholder || rule.ID == "R5.2" || rule.ID == ruleDensity {
+		switch rule.ID {
+		case rulePlaceholder, "R5.2", ruleDensity, "R5.4", "R9.1", "R10.4", ruleEndnote:
 			view = citations
 		}
-		hits := rule.Check(view, spec)
+		var hits []Violation
+		if rule.ID == ruleIDHeadingOrder && opts.Mode == ModeChapter {
+			hits = checkHeadingOrder(view, spec, true)
+		} else {
+			hits = rule.Check(view, spec)
+		}
 		if rule.ID == "R1.5" && spec.needsAbstract(opts.Mode) && !hasAbstractHeading(checkSrc.Body) {
 			hits = append(hits, Violation{RuleID: rule.ID, Line: 1, Problem: "缺少摘要", Suggestion: "按 abstract 配置补写摘要节"})
 		}
 		for _, v := range hits {
 			v.applyLevel(spec, rule.Method)
-			v.Fixable = rule.Fix != nil
+			if rule.ID != ruleCitePosition {
+				v.Fixable = rule.Fix != nil
+			}
 			rep.Violations = append(rep.Violations, v)
 		}
 	}
@@ -221,33 +293,7 @@ func (v *Violation) applyLevel(spec *ManuscriptSpec, method Method) {
 
 // RunFiles 对多个文件路径执行验证。
 func RunFiles(paths []string, spec *ManuscriptSpec, opts Options) (Report, error) {
-	// PaperType 未显式指定时从 spec 取（三维过滤：lang × type × mode）
-	if opts.PaperType == "" && spec != nil {
-		opts.PaperType = spec.PaperType
-	}
-	report := Report{Files: []FileReport{}}
-	var chapters []*Source
-	for _, p := range paths {
-		src, err := parseSourceWithSpec(p, spec)
-		if err != nil {
-			return report, err
-		}
-		if opts.Aggregate {
-			chapters = append(chapters, src)
-		} else {
-			report.Files = append(report.Files, Run(src, spec, opts))
-		}
-	}
-	if len(chapters) > 0 {
-		report.Files = runChapters(chapters, spec, opts)
-	}
-	finishReport(&report, spec)
-	// M 类规则（无法自动判定）固定输出人工核对提示。
-	report.ManualChecklist = []string{
-		"数据一致性：核对正文数据与表格/图片是否一致",
-		"术语缩写：核对缩写首次出现是否给出全称",
-	}
-	return report, nil
+	return RunFilesWithStoreContext(context.Background(), paths, spec, opts, nil, nil)
 }
 
 // setFixHint 汇总可自动修正的违规，生成 `litkit fix` 建议命令（fixHint 字段）。
@@ -274,7 +320,7 @@ func setFixHint(report *Report, spec *ManuscriptSpec) {
 	if spec != nil {
 		flags = fmt.Sprintf(" --lang %s --type %s", spec.Lang, spec.PaperType)
 	}
-	report.FixHint = fmt.Sprintf("%d 处可自动修正，先运行：litkit fix%s %s", total, flags, strings.Join(paths, " "))
+	report.FixHint = fmt.Sprintf("%d 处可自动修正，先预览修改 litkit fix%s --dry-run %s", total, flags, strings.Join(paths, " "))
 }
 
 // CheckCiteKeys 校验文件正文中 [@citeKey] 是否存在于本地文献库（引用防伪，R5.6）。
@@ -336,21 +382,45 @@ func RunFilesWithStoreContext(ctx context.Context, paths []string, spec *Manuscr
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	if opts.PaperType == "" && spec != nil {
+	if opts.PaperType == "" {
 		opts.PaperType = spec.PaperType
 	}
-	report, err := RunFiles(paths, spec, opts)
-	if err != nil {
-		return report, err
-	}
 	opts.Skip = append(opts.Skip, spec.DisabledRules()...)
-	// R5.6/R5.7/R5.8/R5.9（跨文件聚合，须拿到全部源码再统一查库）
-	if store != nil {
-		srcs, err := loadSourcesForChecks(report.Files, spec)
+	report := Report{Files: []FileReport{}, Scope: scopeFor(spec, opts, store, resolver), ManualChecklist: []string{
+		"数据一致性：核对正文数据与表格/图片是否一致",
+		"术语缩写：核对缩写首次出现是否给出全称",
+	}}
+	var chapters, citations []*Source
+	for _, p := range paths {
+		src, err := parseSourceWithSpec(p, spec)
 		if err != nil {
 			return report, err
 		}
-		if err := verifyReferences(ctx, &report, srcs, store, spec, opts, resolver); err != nil {
+		if opts.Aggregate {
+			chapters = append(chapters, src)
+		} else {
+			report.Files = append(report.Files, Run(src, spec, opts))
+		}
+		if store != nil {
+			citations = append(citations, src.CitationSource())
+		}
+		if contains(report.Scope.Rules, ruleEndnote) {
+			for _, line := range src.refLines {
+				report.Endnotes = append(report.Endnotes, Endnote{File: p, Line: line})
+			}
+		}
+	}
+	if len(chapters) > 0 {
+		report.Files = runChapters(chapters, spec, opts)
+	}
+	if len(report.Scope.Rules) == 0 {
+		report.ManualChecklist = append(report.ManualChecklist, "没有执行适用规则，请核对模式、文种、规则和项目配置")
+	}
+	if len(report.Endnotes) > 0 {
+		report.ManualChecklist = append(report.ManualChecklist, "文末条目未关联库内句柄，未核验文献身份、撤稿状态和论断对应关系，请逐项对照稿外证据表")
+	}
+	if store != nil {
+		if err := verifyReferences(ctx, &report, citations, store, spec, opts, resolver); err != nil {
 			return report, err
 		}
 	}
@@ -364,7 +434,7 @@ func finishReport(report *Report, spec *ManuscriptSpec) {
 		methods[rule.ID] = rule.Method
 	}
 	report.ExitHint = exitPass
-	if report.PendingIdentifiers > 0 || (report.Retractions != nil && report.Retractions.Unknown > 0) {
+	if len(report.Scope.Rules) == 0 || len(report.Endnotes) > 0 || report.PendingIdentifiers > 0 || (report.Retractions != nil && report.Retractions.Unknown > 0) {
 		report.ExitHint = exitManualReview
 	}
 	for _, file := range report.Files {
@@ -380,19 +450,6 @@ func finishReport(report *Report, spec *ManuscriptSpec) {
 	}
 	report.Passed = report.ExitHint == exitPass
 	setFixHint(report, spec)
-}
-
-func loadSourcesForChecks(files []FileReport, spec *ManuscriptSpec) ([]*Source, error) {
-	srcs := make([]*Source, 0, len(files))
-	for _, file := range files {
-		src, err := parseSourceWithSpec(file.Path, spec)
-		if err != nil {
-			return nil, err
-		}
-		// 查库/联网检查与纯规则使用同一 Markdown 保护口径，避免把示例代码误当真实引用。
-		srcs = append(srcs, src.CitationSource())
-	}
-	return srcs, nil
 }
 
 func runStoreChecks(ctx context.Context, report *Report, srcs []*Source, store *storage.Store, spec *ManuscriptSpec, opts Options, resolver RetractionResolver) error {
@@ -428,7 +485,7 @@ func runStoreChecks(ctx context.Context, report *Report, srcs []*Source, store *
 func extraCheckEnabled(ruleID string, opts Options) bool {
 	for _, rule := range AllRules() {
 		if rule.ID == ruleID {
-			return ruleEnabled(rule, opts)
+			return skipReason(rule, opts) == ""
 		}
 	}
 	return false
@@ -489,6 +546,9 @@ func runChapters(chapters []*Source, spec *ManuscriptSpec, opts Options) []FileR
 		}
 		full.HasRefs = full.HasRefs || s.HasRefs
 		full.RefCount += s.RefCount
+		for _, n := range s.refLines {
+			full.refLines = append(full.refLines, offsets[i]+n)
+		}
 	}
 	for _, v := range Run(&full, spec, opts).Violations {
 		i := len(files) - 1

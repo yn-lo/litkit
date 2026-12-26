@@ -84,3 +84,21 @@ func TestPaperFieldSources(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestVersionAndAbstractEvidence(t *testing.T) {
+	p := Paper{DocType: DocTypePreprint, ArXivID: "2101.10000", URL: "https://arxiv.org/abs/2101.10000v1", Abstract: "text", AbstractSource: "pubmed"}
+	newer := p
+	newer.URL = "https://arxiv.org/abs/2101.10000v2"
+	if !p.VersionConflict(newer) || !p.VersionConflict(Paper{DocType: DocTypeArticle}) || p.VersionConflict(p) {
+		t.Fatal("version compatibility")
+	}
+	if !p.HasOriginalAbstract() {
+		t.Fatal("lost source abstract")
+	}
+	for _, source := range []string{"manual", "ai", "", "unknown"} {
+		p.AbstractSource = source
+		if p.HasOriginalAbstract() {
+			t.Errorf("source %q treated as original", source)
+		}
+	}
+}

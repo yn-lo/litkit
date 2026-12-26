@@ -65,6 +65,10 @@ func Open(dbPath string) (*Store, error) {
 	if strings.TrimSpace(dbPath) == "" {
 		return nil, errors.New("storage: db path 为空")
 	}
+	dbPath, err := filepath.Abs(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("storage open: %w", err)
+	}
 	dir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(dir, dbDirPerm); err != nil {
 		return nil, fmt.Errorf("storage open: mkdir %s: %w", dir, err)
@@ -168,6 +172,7 @@ func ensureColumns(tx *sql.Tx) error {
 		return err
 	}
 	adds := []struct{ name, ddl string }{
+		{"pdf_stamp", "ALTER TABLE papers ADD COLUMN pdf_stamp TEXT NOT NULL DEFAULT ''"},
 		{"abstract_source", "ALTER TABLE papers ADD COLUMN abstract_source TEXT NOT NULL DEFAULT ''"},
 		{"authors_source", "ALTER TABLE papers ADD COLUMN authors_source TEXT NOT NULL DEFAULT ''"},
 		{"year_source", "ALTER TABLE papers ADD COLUMN year_source TEXT NOT NULL DEFAULT ''"},
@@ -213,11 +218,10 @@ func ensureCiteKeyUnique(tx *sql.Tx) error {
 	return nil
 }
 
-// dedupKey 按 DOI、PMID、arXiv、题名与作者、内部 ID 的顺序生成唯一键。
-// 无 DOI 时把第一作者纳入键，避免「Editorial」这类通用标题把不同文献合并覆盖（FR-CACHE-02）。
-func dedupKey(p model.Paper) string {
-	if doi := strings.ToLower(strings.TrimSpace(p.DOI)); doi != "" {
-		return "doi:" + doi
+// 无强标识时用本库唯一的短键区分同名异文，匹配证据由 findPaper 判断。
+func dedupKey(p model.Paper, citeKey string) string {
+	if p.DOI != "" {
+		return "doi:" + p.DOI
 	}
 	if p.PMID != "" {
 		return "pmid:" + p.PMID
@@ -225,20 +229,18 @@ func dedupKey(p model.Paper) string {
 	if p.ArXivID != "" {
 		return "arxiv:" + p.ArXivID
 	}
-	if title := textutil.NormalizeTitle(p.Title); title != "" {
-		if sig := p.AuthorSignature(); sig != "" {
-			return "title:" + title + "|" + sig
-		}
-		return "title:" + title
-	}
-	return "id:" + strings.ToLower(strings.TrimSpace(p.ID))
+	return "key:" + strings.ToLower(citeKey)
 }
+
+// ErrIdentityConflict 表示候选不唯一或文献的版本、标识符互相冲突。
+var ErrIdentityConflict = errors.New("文献身份冲突")
 
 func ambiguousMatch(strong, weak int) bool { return strong > 1 || (strong == 0 && weak > 1) }
 
 // findPaper 同时检查三种标识符，防止题名键或旧版键先命中后掩盖冲突。
 func findPaper(tx *sql.Tx, p model.Paper) (int64, string, error) {
-	rows, err := tx.Query(`SELECT id,cite_key,title,paper_id,authors,doi,pmid,arxiv_id FROM papers
+	rows, err := tx.Query(`SELECT id,cite_key,title,authors,doi,pmid,arxiv_id,year,venue,volume,number,pages,
+ doc_type,published_doi,url,source FROM papers
  WHERE ?1='' OR doi='' OR doi=?1 OR doi LIKE 'http%' OR doi LIKE 'doi:%'
  OR (?2<>'' AND pmid=?2) OR (?3<>'' AND arxiv_id=?3)`, p.DOI, p.PMID, p.ArXivID)
 	if err != nil {
@@ -253,7 +255,7 @@ func findPaper(tx *sql.Tx, p model.Paper) (int64, string, error) {
 		var candidate model.Paper
 		var cid int64
 		var authors []byte
-		if err := rows.Scan(&cid, &candidate.CiteKey, &candidate.Title, &candidate.ID, &authors, &candidate.DOI, &candidate.PMID, &candidate.ArXivID); err != nil {
+		if err := rows.Scan(&cid, &candidate.CiteKey, &candidate.Title, &authors, &candidate.DOI, &candidate.PMID, &candidate.ArXivID, &candidate.Year, &candidate.Venue, &candidate.Volume, &candidate.Number, &candidate.Pages, &candidate.DocType, &candidate.PublishedDOI, &candidate.URL, &candidate.Source); err != nil {
 			return 0, "", err
 		}
 		candidate.NormalizeIdentifiers()
@@ -262,8 +264,7 @@ func findPaper(tx *sql.Tx, p model.Paper) (int64, string, error) {
 			continue
 		}
 		sameTitle := title != "" && title == textutil.NormalizeTitle(candidate.Title)
-		sameID := p.ID != "" && p.ID == candidate.ID
-		if !shared && (strong > 0 || (!sameTitle && !sameID)) {
+		if !shared && (strong > 0 || !sameTitle) {
 			continue
 		}
 		if err := json.Unmarshal(authors, &candidate.Authors); err != nil {
@@ -271,11 +272,14 @@ func findPaper(tx *sql.Tx, p model.Paper) (int64, string, error) {
 		}
 		if shared {
 			if conflict || p.ConflictingMetadata(candidate, sameTitle) {
-				return 0, "", fmt.Errorf("storage: 文献标识符或题名与作者冲突，请核对 %s", candidate.CiteKey)
+				return 0, "", fmt.Errorf("storage: %w，请核对 %s 的标识符、版本、题名与作者", ErrIdentityConflict, candidate.CiteKey)
 			}
 			strong++
 		} else {
-			if !p.CompatibleAuthor(candidate) {
+			if err := tx.QueryRow("SELECT abstract FROM papers WHERE id=?", cid).Scan(&candidate.Abstract); err != nil {
+				return 0, "", err
+			}
+			if !p.CorroboratesTitle(candidate) {
 				continue
 			}
 			weak++
@@ -286,7 +290,7 @@ func findPaper(tx *sql.Tx, p model.Paper) (int64, string, error) {
 		return 0, "", err
 	}
 	if ambiguousMatch(strong, weak) {
-		return 0, "", errors.New("storage: 匹配多篇文献，请核对 DOI、PMID 或 arXiv ID")
+		return 0, "", fmt.Errorf("storage: %w，匹配多篇文献，请核对 DOI、PMID 或 arXiv ID", ErrIdentityConflict)
 	}
 	if key == "" {
 		return 0, "", sql.ErrNoRows
@@ -322,7 +326,6 @@ func upsertPaper(tx *sql.Tx, p model.Paper, replace bool) (UpsertResult, error) 
 		p.Abstract = ""
 	}
 	p.SetFieldSources()
-	key := dedupKey(p)
 	now := time.Now().Format(time.RFC3339)
 	id, citeKey, err := findPaper(tx, p)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -342,7 +345,7 @@ func upsertPaper(tx *sql.Tx, p model.Paper, replace bool) (UpsertResult, error) 
 			 source, doc_type, url, pdf_url, pmid, arxiv_id, volume, number, pages, citations, fetched_at,
 			 publisher, city, institution, access_date, language, abstract_source, authors_source, year_source, published_doi)
 			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			key, citeKey, p.DOI, p.ID, p.Title, string(authorsJSON), p.Abstract, p.Year,
+			dedupKey(p, citeKey), citeKey, p.DOI, p.ID, p.Title, string(authorsJSON), p.Abstract, p.Year,
 			p.Venue, p.Source, p.DocType, p.URL, p.PdfURL, p.PMID, p.ArXivID, p.Volume, p.Number, p.Pages,
 			p.Citations, now, p.Publisher, p.City, p.Institution, p.AccessDate, p.Language, p.AbstractSource, p.AuthorsSource, p.YearSource, p.PublishedDOI)
 		if err != nil {
@@ -356,7 +359,7 @@ func upsertPaper(tx *sql.Tx, p model.Paper, replace bool) (UpsertResult, error) 
 	if err != nil {
 		return UpsertResult{}, err
 	}
-	key = dedupKey(identity)
+	key := dedupKey(identity, citeKey)
 	// 缺失值保留原数据，保留原 citeKey 和引用关系。
 	_, err = tx.Exec(`UPDATE papers SET
 		dedup_key=?,
@@ -494,8 +497,8 @@ func (s *Store) GetByCiteKeys(keys []string) (found []model.Paper, miss []string
 	unique := make([]string, 0, len(keys)) // 去重并保留顺序
 	seen := make(map[string]bool, len(keys))
 	for _, k := range keys {
-		if !seen[k] {
-			seen[k] = true
+		if !seen[strings.ToLower(k)] {
+			seen[strings.ToLower(k)] = true
 			unique = append(unique, k)
 		}
 	}
@@ -508,7 +511,7 @@ func (s *Store) GetByCiteKeys(keys []string) (found []model.Paper, miss []string
 	for i, k := range unique {
 		args[i] = k
 	}
-	rows, err := s.db.Query("SELECT "+paperCols+" FROM papers WHERE cite_key IN ("+placeholders+")", args...)
+	rows, err := s.db.Query("SELECT "+paperCols+" FROM papers WHERE cite_key COLLATE NOCASE IN ("+placeholders+")", args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("storage get by cite keys: %w", err)
 	}
@@ -519,21 +522,12 @@ func (s *Store) GetByCiteKeys(keys []string) (found []model.Paper, miss []string
 	}
 	byKey := make(map[string]model.Paper, len(papers))
 	for _, p := range papers {
-		byKey[p.CiteKey] = p
+		byKey[strings.ToLower(p.CiteKey)] = p
 	}
 	found = make([]model.Paper, 0, len(unique))
 	for _, k := range unique {
-		if p, ok := byKey[k]; ok {
+		if p, ok := byKey[strings.ToLower(k)]; ok {
 			found = append(found, p)
-			continue
-		}
-		// 大小写不敏感回退（与 GetByCiteKey 一致）
-		p, perr := s.GetByCiteKey(k)
-		if perr != nil {
-			return nil, nil, perr
-		}
-		if p != nil {
-			found = append(found, *p)
 			continue
 		}
 		miss = append(miss, k)
@@ -569,6 +563,22 @@ func (s *Store) GetByDOI(doi string) (*model.Paper, error) {
 		found.DOI = doi
 	}
 	return found, nil
+}
+
+// PDFStamp 返回本库下载时写入的凭证。旧库记录没有凭证，不授权清理文件。
+func (s *Store) PDFStamp(citeKey string) (string, error) {
+	var stamp string
+	err := s.db.QueryRow("SELECT pdf_stamp FROM papers WHERE cite_key=?", citeKey).Scan(&stamp)
+	return stamp, err
+}
+
+// CachePDF 同一次更新记录提取结果及原始 PDF 的归属。
+func (s *Store) CachePDF(citeKey, text, pdfURL, stamp string) error {
+	res, err := s.db.Exec("UPDATE papers SET fulltext=?,pdf_url=?,pdf_stamp=? WHERE cite_key=?", text, pdfURL, stamp, citeKey)
+	if err != nil {
+		return fmt.Errorf("storage cache pdf: %w", err)
+	}
+	return requireAffected(res, "cache pdf", citeKey)
 }
 
 // GetFulltext 按 cite_key 取回缓存的全文文本；未缓存返回空串（FR-FETCH-04）。
@@ -656,7 +666,7 @@ func (s *Store) AllPapers() ([]model.Paper, error) {
 	return scanPapers(rows)
 }
 
-// SearchLocal 本地 keyword 检索（FR-LIB-04）：标题/摘要/作者姓名 LIKE 匹配。
+// SearchLocal 本地 keyword 检索（FR-LIB-04）：标识符精确匹配及标题/摘要/作者姓名 LIKE 匹配。
 // LIKE 通配符会被转义（%/_ 按字面量），作者按 JSON 字段值匹配而非原始 JSON 文本。
 func (s *Store) SearchLocal(keyword string, limit, offset int) ([]model.Paper, error) {
 	if limit <= 0 {
@@ -665,15 +675,21 @@ func (s *Store) SearchLocal(keyword string, limit, offset int) ([]model.Paper, e
 	if offset < 0 {
 		return nil, errors.New("storage search local: offset 不能为负数")
 	}
+	keyword = strings.TrimSpace(keyword)
+	id := strings.ToLower(keyword)
+	pmid := strings.TrimSpace(strings.TrimPrefix(id, "pmid:"))
+	arxiv := strings.TrimSpace(strings.TrimPrefix(id, "arxiv:"))
 	pattern := "%" + escapeLike(keyword) + "%"
 	// json_valid 保护：历史脏数据（空串/非 JSON）视为无作者，不阻断标题/摘要命中。
 	rows, err := s.db.Query(`SELECT `+paperCols+` FROM papers
-		WHERE title LIKE ? ESCAPE '\' OR abstract LIKE ? ESCAPE '\'
+		WHERE (doi<>'' AND doi=? COLLATE NOCASE) OR (pmid<>'' AND pmid=?)
+           OR (arxiv_id<>'' AND arxiv_id=? COLLATE NOCASE)
+           OR title LIKE ? ESCAPE '\' OR abstract LIKE ? ESCAPE '\'
 		   OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(papers.authors) THEN papers.authors ELSE '[]' END)
 		              WHERE json_extract(value, '$.family') LIKE ? ESCAPE '\'
 		                 OR json_extract(value, '$.given') LIKE ? ESCAPE '\')
 		ORDER BY year DESC, id DESC LIMIT ? OFFSET ?`,
-		pattern, pattern, pattern, pattern, limit, offset)
+		model.NormalizeDOI(keyword), pmid, arxiv, pattern, pattern, pattern, pattern, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("storage search local: %w", err)
 	}
@@ -886,7 +902,7 @@ func preserveMetadata(tx *sql.Tx, id int64, p *model.Paper, replace bool, result
 		return model.Paper{}, err
 	}
 	if !replace {
-		if old.HasAbstract() && !strings.EqualFold(old.AbstractSource, "ai") && p.AbstractSource == "ai" && p.HasAbstract() {
+		if old.PreserveAbstract(*p) {
 			result.Preserved = append(result.Preserved, "abstract")
 			p.Abstract = ""
 		}

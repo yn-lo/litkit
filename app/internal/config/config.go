@@ -3,7 +3,7 @@
 // 所有密钥经本包统一读取，禁止硬编码（FR-CONFIG-01、NFR-SEC-01）。
 // .env 自动发现顺序（FR-CONFIG-02）：
 //
-//	LITKIT_ENV_FILE > WORK_DIR/.env > CWD/.env > 项目根 .env
+//	LITKIT_ENV_FILE > WORK_DIR/.env > CWD/.env
 //
 // 配置仅作用于项目：不加载全局配置（如 %AppData%\litkit\.env），
 // 每个项目通过 `litkit init` 生成自己的 .env。
@@ -62,6 +62,8 @@ type Config struct {
 	SearchExcludeSources  []string // 默认排除源（仅作用于未显式 -s 的检索）
 	SearchTimeoutMS       int      // 整体检索超时（ms），默认 60000
 	ProxyURL              string   // 显式代理（http/https/socks5）；空=直连并尊重标准 HTTPS_PROXY 环境变量
+	OpenAlexAPIKey        string
+	ContactEmail          string
 	SemanticScholarAPIKey string
 	PubMedAPIKey          string // 可选：PubMed 速率提升（无 key 3 req/s，有 key 10 req/s）
 	IEEEAPIKey            string
@@ -129,6 +131,8 @@ func loadFrom(projectFile string) (*Config, error) {
 		SearchExcludeSources:  SplitList(os.Getenv("LITKIT_SEARCH_EXCLUDE_SOURCES")),
 		SearchTimeoutMS:       getenvInt("LITKIT_SEARCH_TIMEOUT_MS", DefaultSearchTimeoutMS),
 		ProxyURL:              os.Getenv("LITKIT_PROXY_URL"),
+		OpenAlexAPIKey:        strings.TrimSpace(os.Getenv("LITKIT_OPENALEX_API_KEY")),
+		ContactEmail:          strings.TrimSpace(os.Getenv("LITKIT_CONTACT_EMAIL")),
 		SemanticScholarAPIKey: os.Getenv("LITKIT_SEMANTIC_SCHOLAR_API_KEY"),
 		PubMedAPIKey:          os.Getenv("LITKIT_PUBMED_API_KEY"),
 		IEEEAPIKey:            os.Getenv("LITKIT_IEEE_API_KEY"),
@@ -210,7 +214,8 @@ func loadEnvFile(f string) (map[string]bool, error) {
 	text := strings.TrimPrefix(string(data), "\uFEFF")
 	kv, err := godotenv.Unmarshal(text)
 	if err != nil {
-		return nil, fmt.Errorf("load .env %q: %w", f, err)
+		// godotenv 的错误可能含整行凭据。
+		return nil, fmt.Errorf("load .env %q: 格式错误，请检查变量名、等号与引号", f)
 	}
 	for k, v := range kv {
 		if !strings.HasPrefix(strings.ToUpper(k), envPrefix) {

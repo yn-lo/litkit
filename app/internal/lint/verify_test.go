@@ -1045,11 +1045,11 @@ func mustParse(t *testing.T, content string) *Source {
 
 // ---- R1.3 标题编号（顺序 + 强制编号 + 层级对齐）----
 
-// reviewRun 以综述类型运行验证（R1.3 仅 review 生效）。
+// reviewRun 以综述整稿运行验证。
 func reviewRun(t *testing.T, content string) FileReport {
 	t.Helper()
 	return runContent(t, content, SpecForType(PaperTypeReview, LangZH),
-		Options{Lang: "zh", Mode: ModeChapter, PaperType: PaperTypeReview})
+		Options{Lang: "zh", Mode: ModeDraft, PaperType: PaperTypeReview})
 }
 
 func TestRule_R1_3_SkipTopLevel(t *testing.T) {

@@ -23,7 +23,7 @@ func newRestoreCmd() *cobra.Command {
 投稿版（formatted.md）已把 [@citeKey] 渲染为 [1]/(Author, Year) 并追加文末参考文献，
 正文本身不可逆。litkit manuscript 会在生成投稿版时同时写出
 {base}_{时间戳}.restore.json，记录每个引用位置的原始占位符；本命令据其逐字节还原
-草稿正文（不含文末参考文献列表）。
+草稿原文（仅移除本批自动追加的文献列表）。
 
 映射文件按 SHA256 锚定投稿版：formatted.md 被改动过则拒绝还原，避免按失效偏移改错位置。
 旧版本生成的投稿版没有映射文件，无法精确还原，请用草稿重新生成投稿版。`,
@@ -59,15 +59,15 @@ func newRestoreCmd() *cobra.Command {
 			if outPath == "" {
 				outPath = defaultDraftPath(formattedPath)
 			}
-			if fileExists(outPath) {
-				return fmt.Errorf("restore: 输出文件已存在：%s（用 -o 指定其他路径）", outPath)
-			}
 			if dir := filepath.Dir(outPath); dir != "" {
 				if err := os.MkdirAll(dir, outDirPerm); err != nil {
 					return fmt.Errorf("restore: 创建输出目录: %w", err)
 				}
 			}
-			if err := os.WriteFile(outPath, draft, initFilePerm); err != nil {
+			if err := writeNewFile(outPath, draft, initFilePerm); err != nil {
+				if os.IsExist(err) {
+					return fmt.Errorf("restore: 输出文件已存在：%s（用 -o 指定其他路径）", outPath)
+				}
 				return fmt.Errorf("restore: 写入草稿: %w", err)
 			}
 			return printJSON(struct {

@@ -4,6 +4,7 @@ package csl
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"litkit/internal/model"
@@ -60,7 +61,11 @@ func (r *Renderer) CitationMarks() []string {
 
 // Bibliography 返回文末参考文献条目（按样式排序/编号）。
 func (r *Renderer) Bibliography() ([]string, error) {
-	return r.eng.Bibliography()
+	entries, err := r.eng.Bibliography()
+	if err == nil && len(entries) != len(r.byID) {
+		return nil, fmt.Errorf("csl: 已登记 %d 篇，样式仅生成 %d 条参考文献，请核对条目标识和样式", len(r.byID), len(entries))
+	}
+	return entries, err
 }
 
 // RenderBibliography 一次性渲染整份参考文献列表（按 papers 顺序登记并编号）。
@@ -69,11 +74,17 @@ func RenderBibliography(papers []model.Paper, st *Style) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 批量导出的条目已经过身份校验，匿名记录和旧库存的题名 ID 均可能同名。
+	// 以本次导出顺序作为会话内标识，不修改调用方的记录。
+	papers = slices.Clone(papers)
+	for i := range papers {
+		papers[i].CiteKey = strconv.Itoa(i + 1)
+	}
 	if err := r.Add(papers); err != nil {
 		return nil, err
 	}
 	for _, p := range papers {
-		if _, err := r.Cite(ItemFromPaper(p).ID); err != nil {
+		if _, err := r.Cite(p.CiteKey); err != nil {
 			return nil, err
 		}
 	}

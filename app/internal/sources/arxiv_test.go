@@ -57,8 +57,8 @@ func TestParseArxivAtom(t *testing.T) {
 	if p1.Abstract == "" {
 		t.Errorf("Abstract 不应为空（FR-SRC-19）")
 	}
-	if p1.DOI != "10.1000/xyz" {
-		t.Errorf("DOI：got %q want 10.1000/xyz", p1.DOI)
+	if p1.PublishedDOI != "10.1000/xyz" || p1.DOI != "" {
+		t.Errorf("期刊 DOI 不能用作预印本标识：%+v", p1)
 	}
 	if p1.Year != 2023 {
 		t.Errorf("Year：got %d want 2023", p1.Year)

@@ -4,8 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"litkit/internal/config"
 	"litkit/internal/model"
 )
 
@@ -47,25 +49,28 @@ func TestReadPapersFile(t *testing.T) {
 	}
 }
 
-// TestDedupPapers 重复 citeKey 应仅保留首次出现（report 问题2）。
+// 同一份记录可按不区分大小写的键去重。
 func TestDedupPapers(t *testing.T) {
 	ps := []model.Paper{
 		{CiteKey: "a", Title: "A"},
-		{CiteKey: "a", Title: "A-dup"},
-		{CiteKey: "A", Title: "A-case-dup"},
+		{CiteKey: "a", Title: "A"},
+		{CiteKey: "A", Title: "A"},
 		{CiteKey: "b", Title: "B"},
 		{CiteKey: "", Title: "NoKey1"},
 		{CiteKey: "   ", Title: "NoKey2"},
 		{CiteKey: "", Title: "NoKey3"},
 	}
-	got := dedupPapers(ps)
+	got, err := dedupPapers(ps)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 5 {
 		t.Fatalf("去重后应为 5 篇（citeKey 不区分大小写，空 citeKey 不去重），got %d", len(got))
 	}
 	if got[0].Title != "A" {
 		t.Errorf("应保留首次出现的 A（got %q）", got[0].Title)
 	}
-	if got[0].Title == "A-dup" || got[1].Title == "A-dup" {
+	if got[1].Title != "B" {
 		t.Errorf("重复 citeKey=a 的第二条应被丢弃：%+v", got)
 	}
 }
@@ -106,5 +111,103 @@ func TestExitCodeOfUsageErrors(t *testing.T) {
 	}
 	if got := exitCodeOf(errors.New("network down")); got != 1 {
 		t.Errorf("普通运行错误 exitCodeOf = %d, want 1", got)
+	}
+}
+
+func TestStrictCitationScope(t *testing.T) {
+	dir := t.TempDir()
+	d := &deps{cfg: &config.Config{WorkDir: dir}, store: newTestStoreCmd(t)}
+	path := filepath.Join(dir, "draft.md")
+	for _, input := range []string{"正文\n    续行[@BAD]。", "## 参考文献\n[1] 资料\n## 附录\n附录[@BAD]。", "测试\n引用[@BAD。"} {
+		if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"verify", path, "--no-md", "--mode", "final", "--rule", "R5.1,R5.6", "--strict"}, {"manuscript", path, "--strict"}} {
+			cmd := newRootCmd(d)
+			cmd.SetArgs(args)
+			var err error
+			raw := captureStdout(t, func() { err = cmd.Execute() })
+			if exitCodeOf(err) != 1 {
+				t.Errorf("%q %s: %v %s", input, args[0], err, raw)
+			}
+			if args[0] == "manuscript" && (!strings.Contains(raw, `"unresolvedDetails"`) || !strings.Contains(raw, `"line":`) || !strings.Contains(raw, `"reason":`)) {
+				t.Errorf("缺少定位 %s", raw)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "outputs")); !os.IsNotExist(err) {
+		t.Fatal("严格排版不应生成文件")
+	}
+}
+
+func TestExportConflictAndAbstractDisclosure(t *testing.T) {
+	dir := t.TempDir()
+	d := &deps{cfg: &config.Config{WorkDir: dir}, store: newTestStoreCmd(t)}
+	path := filepath.Join(dir, "papers.json")
+	if err := os.WriteFile(path, []byte(`[{"citeKey":"Abc","title":"A","doi":"10.1/a"},{"citeKey":"aBC","title":"B","doi":"10.1/b"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ps, err := readPapersFile(d, path); err == nil && len(ps) != 2 {
+		t.Fatalf("静默丢失异文: %v", ps)
+	}
+	key, _, err := d.store.UpsertPaper(model.Paper{Title: "Study", Abstract: "AI summary", AbstractSource: "ai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := filepath.Join(dir, "draft.md")
+	if err := os.WriteFile(md, []byte("[@"+key+"]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"manuscript", md, "--strict"}, {"export", "--all", "-f", "ris"}, {"export", "--all", "-f", "bibtex"}} {
+		cmd := newRootCmd(d)
+		cmd.SetArgs(args)
+		raw := captureStdout(t, func() { err = cmd.Execute() })
+		if err != nil || !strings.Contains(raw, `"omittedAbstracts"`) || !strings.Contains(raw, `"source": "ai"`) || (args[0] == "export" && strings.Contains(raw, "AI summary")) {
+			t.Errorf("%v: %v %s", args, err, raw)
+		}
+	}
+}
+
+func TestRestoreRefusesExistingLink(t *testing.T) {
+	dir := t.TempDir()
+	d := &deps{cfg: &config.Config{WorkDir: dir}, store: newTestStoreCmd(t)}
+	path := filepath.Join(dir, "draft.md")
+	if err := os.WriteFile(path, []byte("内容"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newManuscriptCmd(d)
+	cmd.SetArgs([]string{path})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	outputs, err := filepath.Glob(filepath.Join(dir, "outputs", "*.md"))
+	if err != nil || len(outputs) != 1 {
+		t.Fatalf("outputs: %v %v", outputs, err)
+	}
+	target := filepath.Join(dir, "other.md")
+	if err := os.Symlink(target, defaultDraftPath(outputs[0])); err != nil {
+		t.Skip(err)
+	}
+	restore := newRestoreCmd()
+	restore.SetArgs(outputs)
+	if err := restore.Execute(); err == nil {
+		t.Error("覆盖了已有链接")
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Error("还原结果误写入其他位置")
+	}
+}
+
+func TestExportRejectsDifferentSummaryProvenance(t *testing.T) {
+	d := &deps{store: newTestStoreCmd(t)}
+	p := model.Paper{Title: "Study", Abstract: "Example", AbstractSource: "original", DocType: "article"}
+	key, _, err := d.store.UpsertPaper(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.CiteKey = key
+	p.AbstractSource = "ai"
+	if _, err := completeSummary(d, p, ""); err == nil {
+		t.Fatal("未检查标记为合成的摘要")
 	}
 }

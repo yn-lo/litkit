@@ -35,18 +35,19 @@ func NewArxivSource(httpClient *httpclient.Client, limiter *ratelimit.Limiter) *
 // atomFeed arXiv Atom Feed 解析结构（仅取必要字段）。
 type atomFeed struct {
 	XMLName xml.Name    `xml:"feed"`
+	Total   *int        `xml:"totalResults"`
+	Error   *string     `xml:"error"`
 	Entries []atomEntry `xml:"entry"`
 }
 
 type atomEntry struct {
-	ID         string       `xml:"id"`
-	Title      string       `xml:"title"`
-	Summary    string       `xml:"summary"`
-	Authors    []atomAuthor `xml:"author"`
-	Published  string       `xml:"published"`
-	Links      []atomLink   `xml:"link"`
-	DOI        string       `xml:"http://arxiv.org/schemas/atom doi"`
-	JournalRef string       `xml:"http://arxiv.org/schemas/atom journal_ref"`
+	ID        string       `xml:"id"`
+	Title     string       `xml:"title"`
+	Summary   string       `xml:"summary"`
+	Authors   []atomAuthor `xml:"author"`
+	Published string       `xml:"published"`
+	Links     []atomLink   `xml:"link"`
+	DOI       string       `xml:"http://arxiv.org/schemas/atom doi"`
 }
 
 type atomAuthor struct {
@@ -83,7 +84,7 @@ func (a *ArxivSource) Search(ctx context.Context, query string, opts SearchOptio
 	if err != nil {
 		return nil, fmt.Errorf("arxiv search: read body: %w", err)
 	}
-	papers, err := ParseArxivAtom(data)
+	papers, err := parseAtom(data, opts.Record)
 	if err != nil {
 		return nil, fmt.Errorf("arxiv search: %w", err)
 	}
@@ -103,6 +104,11 @@ func (a *ArxivSource) buildURL(query string, opts SearchOptions) (string, error)
 	q.Set("max_results", strconv.Itoa(ensureMax(opts.MaxResults, defaultMaxResults)))
 	q.Set("sortBy", "relevance")
 	q.Set("sortOrder", "descending")
+	mode := modeTiab
+	if opts.Mode == modeFull {
+		mode = modeFull
+	}
+	opts.recordQuery(mode, q)
 	return a.BaseURL + "?" + q.Encode(), nil
 }
 
@@ -149,32 +155,48 @@ func arxivQuery(query, mode string) string {
 //
 // 纯函数，便于单元测试；同时供 core/metadata 反查复用。
 func ParseArxivAtom(data []byte) ([]model.Paper, error) {
+	return parseAtom(data, nil)
+}
+func parseAtom(data []byte, record *model.SourceRecord) ([]model.Paper, error) {
 	var feed atomFeed
 	if err := xml.Unmarshal(data, &feed); err != nil {
 		return nil, fmt.Errorf("parse atom: %w", err)
 	}
+	if feed.Error != nil {
+		return nil, fmt.Errorf("parse atom: API 报错")
+	}
+	if record != nil {
+		record.UpstreamTotal = feed.Total
+	}
 	papers := make([]model.Paper, 0, len(feed.Entries))
 	for _, e := range feed.Entries {
+		if strings.Contains(e.ID, "/api/errors") || e.ID == "" || strings.TrimSpace(e.Title) == "" {
+			return nil, fmt.Errorf("parse atom: API 报错或条目缺少标识/标题")
+		}
 		p := model.Paper{
 			Title:    strings.TrimSpace(e.Title),
 			Abstract: strings.TrimSpace(e.Summary),
-			DOI:      strings.TrimSpace(e.DOI),
-			Venue:    strings.TrimSpace(e.JournalRef),
-			Year:     parseYearFromISO(e.Published),
-			Authors:  atomAuthorsToModel(e.Authors),
-			Source:   "arxiv",
-			DocType:  DocTypePreprint,
+			// Atom 声明的是期刊版本的 DOI，不能用作预印本自身标识。
+			PublishedDOI: model.NormalizeDOI(e.DOI),
+			Venue:        "arXiv",
+			Year:         parseYearFromISO(e.Published),
+			Authors:      atomAuthorsToModel(e.Authors),
+			Source:       "arxiv",
+			DocType:      DocTypePreprint,
 		}
 		p.ArXivID = ExtractArxivID(e.ID)
 		p.URL = pickArxivURL(e)
+		if strings.HasPrefix(p.PublishedDOI, "10.48550/arxiv.") {
+			p.DOI, p.PublishedDOI = p.PublishedDOI, ""
+		}
 		p.ID = p.ComputeID()
 		papers = append(papers, p)
 	}
 	return papers, nil
 }
 
-// ExtractArxivID 从 http://arxiv.org/abs/2301.00001v1 提取 2301.00001（去版本号）。
-func ExtractArxivID(idURL string) string {
+// arxivIDWithVersion 保留调用方指定的版本。
+func arxivIDWithVersion(idURL string) string {
 	// 兼容 http(s) 与 abs/pdf 两种路径
 	idx := strings.Index(idURL, "/abs/")
 	if idx < 0 {
@@ -183,7 +205,12 @@ func ExtractArxivID(idURL string) string {
 	if idx >= 0 {
 		idURL = idURL[idx+5:]
 	}
-	s := strings.TrimSuffix(strings.TrimSpace(idURL), ".pdf")
+	return strings.TrimSuffix(strings.TrimSpace(idURL), ".pdf")
+}
+
+// ExtractArxivID 返回不含版本后缀的 arXiv ID。
+func ExtractArxivID(idURL string) string {
+	s := arxivIDWithVersion(idURL)
 	// 去除版本号 vN：用 LastIndex 定位最后一个 v，旧式归档名本身可能含 'v'
 	// （如 solv-int/9612001v2），且仅当 v 后全为数字时才剥离
 	if i := strings.LastIndex(s, "v"); i > 0 {
@@ -197,6 +224,9 @@ func ExtractArxivID(idURL string) string {
 
 // pickArxivURL 选择 entry 的 alternate 链接（HTML 页面），缺失回退 id。
 func pickArxivURL(e atomEntry) string {
+	if arxivIDWithVersion(e.ID) != ExtractArxivID(e.ID) {
+		return e.ID
+	}
 	for _, l := range e.Links {
 		if l.Rel == "alternate" {
 			return l.Href

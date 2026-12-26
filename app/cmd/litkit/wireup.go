@@ -106,22 +106,24 @@ func loadDeps() (*deps, error) {
 	if err != nil {
 		return nil, fmt.Errorf("配置加载失败: %w", err)
 	}
-	// 显式代理（LITKIT_PROXY_URL）：入口层一次性解析校验，非法时告警并降级直连
+	// 显式代理（LITKIT_PROXY_URL）：入口层一次性解析校验，非法时仅允许本地操作
 	proxy, perr := httpclient.ParseProxyURL(cfg.ProxyURL)
 	if perr != nil {
-		fmt.Fprintf(os.Stderr, "litkit: LITKIT_PROXY_URL 无效，忽略代理: %v\n", perr)
-		proxy = nil
+		fmt.Fprintf(os.Stderr, "litkit: LITKIT_PROXY_URL: %v\n", perr)
 	}
 	client := httpclient.New(httpclient.Options{
 		TimeoutMS:  cfg.HTTPTimeoutMS,
 		MaxRetries: cfg.HTTPRetries,
 		Proxy:      proxy,
 	})
+	registry := sources.NewDefaultRegistry(cfg, proxy)
+	fetcher := core.NewMetadataFetcher(client)
+	fetcher.Registry = registry
 	return &deps{
 		cfg:      cfg,
-		registry: sources.NewDefaultRegistry(cfg, proxy),
+		registry: registry,
 		client:   client,
-		fetcher:  core.NewMetadataFetcher(client),
+		fetcher:  fetcher,
 	}, nil
 }
 

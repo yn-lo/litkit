@@ -27,7 +27,6 @@ const (
 	DefaultScoreTemperature = 0.1
 	DefaultScoreMaxTokens   = 150
 	maxLLMResponseBytes     = 1 << 20
-	maxErrorContentRunes    = 256
 )
 
 // reservedBodyKeys extra_body 禁止覆盖的协议字段（防配置破坏请求结构）。
@@ -287,20 +286,22 @@ func (s *LLMScorer) Score(ctx context.Context, sentence, abstract string) (float
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.baseURL+"/chat/completions", bytes.NewReader(buf))
 	if err != nil {
-		return 0, "", fmt.Errorf("scorer: 构造请求: %w", err)
+		return 0, "", errors.New("scorer: 构造请求失败，请核对模型地址")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+s.apiKey)
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return 0, "", fmt.Errorf("scorer: API 调用: %w", err)
+		if ctx.Err() != nil {
+			return 0, "", ctx.Err()
+		}
+		return 0, "", errors.New("scorer: API 调用失败，请核对网络和代理配置")
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := httpclient.ReadAllLimit(resp, maxMetaBytes)
-		return 0, "", fmt.Errorf("scorer: HTTP %d: %s", resp.StatusCode, abbreviateErrorContent(string(respBody)))
+		return 0, "", fmt.Errorf("scorer: HTTP %d", resp.StatusCode)
 	}
 
 	data, err := httpclient.ReadAllLimit(resp, maxLLMResponseBytes)
@@ -322,7 +323,7 @@ func (s *LLMScorer) Score(ctx context.Context, sentence, abstract string) (float
 		Rationale string   `json:"rationale"`
 	}
 	if err := json.Unmarshal([]byte(extractJSONObject(content)), &scoreResult); err != nil {
-		return 0, "", fmt.Errorf("scorer: 解析评分 JSON: %w (content=%q)", err, abbreviateErrorContent(content))
+		return 0, "", fmt.Errorf("scorer: 解析评分 JSON: %w", err)
 	}
 
 	if scoreResult.Score == nil {
@@ -332,16 +333,6 @@ func (s *LLMScorer) Score(ctx context.Context, sentence, abstract string) (float
 		return 0, "", fmt.Errorf("scorer: 分数越界 %f", *scoreResult.Score)
 	}
 	return *scoreResult.Score, scoreResult.Rationale, nil
-}
-
-// abbreviateErrorContent 限制错误中回显的模型内容，避免无效响应刷爆 CLI/JSON 输出。
-func abbreviateErrorContent(content string) string {
-	content = strings.TrimSpace(content)
-	runes := []rune(content)
-	if len(runes) > maxErrorContentRunes {
-		return string(runes[:maxErrorContentRunes]) + "…"
-	}
-	return content
 }
 
 // extractJSONObject 截取回复中的首个 JSON 对象，容忍 markdown 代码块围栏（```json）与前后说明文字。

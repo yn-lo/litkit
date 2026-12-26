@@ -5,11 +5,22 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"litkit/internal/util/textutil"
 )
 
 // FixReport 一次自动修正的统计。
 type FixReport struct {
 	Applied map[string]int `json:"applied"` // 规则 ID → 修正行数
+	Changes []LineChange   `json:"changes,omitempty"`
+	Review  []Violation    `json:"review,omitempty"`
+}
+
+// LineChange 供预览定位实际差异，行号从 1 开始。
+type LineChange struct {
+	Line   int    `json:"line"`
+	Before string `json:"before"`
+	After  string `json:"after"`
 }
 
 // Total 返回修正总行数。
@@ -27,7 +38,9 @@ var (
 	ellipsisHold    = "\uFFF0"
 	halfWidthCnRe   = regexp.MustCompile(`[\x{4e00}-\x{9fff}][,.;:?!]`) // 中文后半角标点（R3.1）
 	boldContentRe   = regexp.MustCompile(`\*\*([^*]+)\*\*`)             // 加粗标记（R1.4）
-	citePunctMoveRe = regexp.MustCompile(`([。，,.])\s*(\[@[^\]]+\])`)    // 标点后紧跟引用（R6.1）
+	citePunctMoveRe = regexp.MustCompile(`([。.])[ \t]*(\[@[^\]]+\](?:[ \t]*\[@[^\]]+\])*)([ \t]*)$`)
+	fixProtectedRE  = regexp.MustCompile(`\[@[^\[\]\r\n]*\]?|(?i:\b(?:doi[:：]\s*)?10\.\d+/[^\s，。；\[\]]+|\b(?:pmid|arxiv)[:：]\s*[^\s，。；\[\]]+)`)
+	headingColonRe  = regexp.MustCompile(`([\p{Han}])[:：]|([A-Za-z])[:：]([ \t]+)`)
 
 	// R3.5 中文语境半角括号：整对内含汉字、或汉字紧邻单侧括号时转全角。
 	fixParenCnRe = regexp.MustCompile(`\(([^()]*[\x{4e00}-\x{9fff}][^()]*)\)`) // 括号内含汉字
@@ -35,13 +48,12 @@ var (
 	fixParenRRe  = regexp.MustCompile(`\)([\x{4e00}-\x{9fff}])`)               // 右半角括号紧邻汉字
 
 	// R3.3 数字范围子模式
-	fixPctRangeRe     = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)%`)                                // 10-16% → 10%～16%
-	fixUnitRangeRe    = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*([a-zA-Z℃°]+)\s*[～~]\s*(\d+(?:\.\d+)?)\s*([a-zA-Z℃°]+)`) // 10kg～15kg → 10～15kg
-	fixYearRangeRe    = regexp.MustCompile(`(\d{4})年\s*[～~]\s*(\d{4})年`)                                               // 1988年～1998年 → 1988—1998年
-	fixHourRangeRe    = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*—\s*(\d+(?:\.\d+)?)\s*(小时|分钟|天|周)`)                      // 24—48小时 → 24～48小时
-	fixSlashUnitRe    = regexp.MustCompile(`(\d+(?:\.\d+)?\s*)([a-zA-Z℃°]+)\s*/\s*([a-zA-Z℃°]+)\s*/\s*([a-zA-Z℃°]+)`)  // 5 mg/kg/d → 5 mg/(kg·d)
-	protectedInlineRe = regexp.MustCompile("[`]+|\\]\\(|[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s<>\\[\\]]+|</?[A-Za-z][A-Za-z0-9:-]*(?:\\s+[^<>\\n]*)?/?>|<!--[^\\n]*?-->")
-	linkDefinitionRe  = regexp.MustCompile(`^\s{0,3}\[[^\]]+\]:`)
+	fixPctRangeRe  = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)%`)                                // 10-16% → 10%～16%
+	fixUnitRangeRe = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*([a-zA-Z℃°]+)\s*[～~]\s*(\d+(?:\.\d+)?)\s*([a-zA-Z℃°]+)`) // 10kg～15kg → 10～15kg
+	fixYearRangeRe = regexp.MustCompile(`(\d{4})年\s*[～~]\s*(\d{4})年`)                                               // 1988年～1998年 → 1988—1998年
+	fixHourRangeRe = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*—\s*(\d+(?:\.\d+)?)\s*(小时|分钟|天|周)`)                      // 24—48小时 → 24～48小时
+	fixSlashUnitRe = regexp.MustCompile(`(\d+(?:\.\d+)?\s*)([a-zA-Z℃°]+)\s*/\s*([a-zA-Z℃°]+)\s*/\s*([a-zA-Z℃°]+)`)  // 5 mg/kg/d → 5 mg/(kg·d)
+
 )
 
 // fixR31 中文后半角标点转全角（R3.1）。
@@ -161,8 +173,8 @@ func fixR71(line string, spec *ManuscriptSpec) (string, bool) {
 	if !isHeading(trimmed) || (spec != nil && spec.Lang == LangEN && isMainTitle(trimmed)) {
 		return line, false
 	}
-	out := strings.ReplaceAll(line, "：", "")
-	out = strings.ReplaceAll(out, ":", "")
+	// 只删文字分隔符，保留 3:1、08:30、DOI:10... 等有实际含义的冒号。
+	out := headingColonRe.ReplaceAllString(line, "${1}${2}${3}")
 	return out, out != line
 }
 
@@ -182,16 +194,30 @@ func fixR12(line string, _ *ManuscriptSpec) (string, bool) {
 
 // fixR61 引用移到标点前（R6.1）："结论。[@a]" → "结论[@a]。"。
 func fixR61(line string, _ *ManuscriptSpec) (string, bool) {
-	changed := false
-	out := citePunctMoveRe.ReplaceAllStringFunc(line, func(m string) string {
-		sub := citePunctMoveRe.FindStringSubmatch(m)
-		changed = true
-		return sub[2] + sub[1]
-	})
-	return out, changed
+	out := citePunctMoveRe.ReplaceAllString(line, "${2}${1}${3}")
+	return out, out != line
 }
 
-// fixR33 数字范围格式（R3.3 可修子集）。
+// 只处理段末句点后的完整引用簇，续行、引出下一句或多处命中时保留原稿。
+func ambiguousCitation(lines []string, i int) bool {
+	line := lines[i]
+	if !citePunctRe.MatchString(line) {
+		return false
+	}
+	if !citePunctMoveRe.MatchString(line) || len(citePunctRe.FindAllStringIndex(line, 2)) > 1 {
+		return true
+	}
+	if i+1 == len(lines) {
+		return false
+	}
+	next := strings.TrimSpace(lines[i+1])
+	return next != "" && !isHeading(next)
+}
+
+func citationReview(line int) Violation {
+	return Violation{RuleID: ruleCitePosition, Line: line, Level: LevelWarning, Problem: "标点后的引文归属不明确", Suggestion: "对照证据，确认引文支持哪一句后再调整位置"}
+}
+
 func fixR33(line string, _ *ManuscriptSpec) (string, bool) {
 	changed := false
 	apply := func(re *regexp.Regexp, repl string) {
@@ -238,75 +264,6 @@ func FixableRules() []Rule {
 	return out
 }
 
-// markdownFence 识别反引号/波浪号围栏；关闭围栏须同字符、长度不短于开启围栏。
-const minFenceLength = 3
-
-func markdownFence(line string) (char byte, length int, tail string) {
-	const maxFenceIndent = 3
-	indent := len(line) - len(strings.TrimLeft(line, " "))
-	if indent > maxFenceIndent {
-		return 0, 0, ""
-	}
-	line = line[indent:]
-	if len(line) == 0 || (line[0] != '`' && line[0] != '~') {
-		return 0, 0, ""
-	}
-	for length < len(line) && line[length] == line[0] {
-		length++
-	}
-	if length < minFenceLength {
-		return 0, 0, ""
-	}
-	if line[0] == '`' && strings.Contains(line[length:], "`") {
-		return 0, 0, ""
-	}
-	return line[0], length, strings.TrimSpace(line[length:])
-}
-
-// inlineCodeEnd 寻找与开启反引号串等长的关闭串，较长串不提前关闭。
-func inlineCodeEnd(line string, start, length int) int {
-	delim := strings.Repeat("`", length)
-	for pos := start; pos < len(line); {
-		offset := strings.Index(line[pos:], delim)
-		if offset < 0 {
-			break
-		}
-		i := pos + offset
-		end := i + length
-		if (i == 0 || line[i-1] != '`') && (end == len(line) || line[end] != '`') {
-			return end
-		}
-		pos = end
-	}
-	return -1
-}
-
-// linkDestinationEnd 保留嵌套括号、转义和可选标题，避免修正 Markdown 链接目标。
-func linkDestinationEnd(line string, start int) int {
-	depth, quote := 1, byte(0)
-	for i := start; i < len(line); i++ {
-		c := line[i]
-		switch {
-		case c == '\\':
-			i++
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '"' || c == '\'':
-			quote = c
-		case c == '(':
-			depth++
-		case c == ')':
-			depth--
-			if depth == 0 {
-				return i + 1
-			}
-		}
-	}
-	return len(line)
-}
-
 // maskInlineMarkdown 用不参与格式规则的标记保护代码、URL、HTML 标签和链接目标。
 func maskInlineMarkdown(line string) (string, []string) {
 	hold := "\x00"
@@ -316,24 +273,7 @@ func maskInlineMarkdown(line string) (string, []string) {
 	var b strings.Builder
 	var restore []string
 	pos := 0
-	for scan := 0; scan < len(line); {
-		m := protectedInlineRe.FindStringIndex(line[scan:])
-		if m == nil {
-			break
-		}
-		start, end := scan+m[0], scan+m[1]
-		switch line[start] {
-		case '`':
-			if closeAt := inlineCodeEnd(line, end, end-start); closeAt >= 0 {
-				end = closeAt
-			} else {
-				scan = end
-				continue
-			}
-		case ']':
-			start++ // 保留标签的右方括号，只保护目标及其括号。
-			end = linkDestinationEnd(line, end)
-		}
+	for start, end := range textutil.InlineMarkdownSpans(line) {
 		b.WriteString(line[pos:start])
 		// 保留换行，使跨行代码跨度受到保护且修复统计仍按原始行计算。
 		for i, part := range strings.Split(line[start:end], "\n") {
@@ -344,7 +284,7 @@ func maskInlineMarkdown(line string) (string, []string) {
 			b.WriteString(token)
 			restore = append(restore, token, part)
 		}
-		pos, scan = end, end
+		pos = end
 	}
 	b.WriteString(line[pos:])
 	return b.String(), restore
@@ -362,7 +302,7 @@ func markdownTextForCheck(body []string) []string {
 	}
 	lines := strings.Split(masked, "\n")
 	for i, ln := range lines {
-		if linkDefinitionRe.MatchString(ln) {
+		if textutil.LinkDefinitionRE.MatchString(ln) {
 			lines[i] = ""
 		}
 	}
@@ -379,14 +319,14 @@ func ApplyFixes(content string, spec *ManuscriptSpec, rules []Rule) (string, Fix
 		content = strings.TrimPrefix(content, "\uFEFF")
 	}
 	lines := strings.Split(content, "\n")
-	applied := map[string]int{}
+	report := FixReport{Applied: map[string]int{}}
 	src := sourceFromLines("", lines, spec)
 	protected := make([]bool, len(lines))
 	for i := range lines {
 		protected[i] = true
 	}
 	for _, n := range src.bodyIdx {
-		protected[n-1] = linkDefinitionRe.MatchString(lines[n-1])
+		protected[n-1] = textutil.LinkDefinitionRE.MatchString(lines[n-1])
 	}
 	for start := 0; start < len(lines); {
 		if protected[start] {
@@ -400,16 +340,7 @@ func ApplyFixes(content string, spec *ManuscriptSpec, rules []Rule) (string, Fix
 		masked, restore := maskInlineMarkdown(strings.Join(lines[start:end], "\n"))
 		block := strings.Split(masked, "\n")
 		for i, ln := range block {
-			for _, r := range rules {
-				if r.Fix == nil {
-					continue
-				}
-				if out, ok := r.Fix(ln, spec); ok {
-					ln = out
-					applied[r.ID]++
-				}
-			}
-			block[i] = ln
+			block[i] = fixLine(ln, lines, start+i, spec, rules, &report)
 		}
 		fixed := strings.Join(block, "\n")
 		if len(restore) > 0 {
@@ -422,5 +353,40 @@ func ApplyFixes(content string, spec *ManuscriptSpec, rules []Rule) (string, Fix
 	if bom {
 		out = "\uFEFF" + out
 	}
-	return out, FixReport{Applied: applied}
+	return out, report
+}
+
+// 引文内部是查库或反查输入，任何排版规则都不能修改其内容。
+func fixLine(line string, lines []string, i int, spec *ManuscriptSpec, rules []Rule, report *FixReport) string {
+	var restore []string
+	hold := "\x00r"
+	for strings.Contains(line, hold) {
+		hold += "r"
+	}
+	masked := fixProtectedRE.ReplaceAllStringFunc(line, func(m string) string {
+		token := hold + strconv.Itoa(len(restore)) + "\x00"
+		restore = append(restore, token, m)
+		if strings.HasPrefix(m, "[@") && strings.HasSuffix(m, "]") {
+			restore[len(restore)-1] = m[2 : len(m)-1]
+			return "[@" + token + "]"
+		}
+		return token
+	})
+	for _, r := range rules {
+		if r.Fix == nil {
+			continue
+		}
+		if r.ID == ruleCitePosition && citePunctRe.MatchString(masked) && ambiguousCitation(lines, i) {
+			report.Review = append(report.Review, citationReview(i+1))
+			continue
+		}
+		if out, ok := r.Fix(masked, spec); ok {
+			masked = out
+			report.Applied[r.ID]++
+		}
+	}
+	if len(restore) > 0 {
+		return strings.NewReplacer(restore...).Replace(masked)
+	}
+	return masked
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -639,5 +640,20 @@ func TestConfig_LLMCredentials(t *testing.T) {
 	// 其他模型不受按模型变量影响
 	if key, _ := cfg.LLMCredentials("qwen-plus"); key != "global-key" {
 		t.Fatalf("qwen-plus 应回落全局，got %q", key)
+	}
+}
+
+func TestInvalidEnvHidesContents(t *testing.T) {
+	_, err := loadFrom(writeEnv(t, t.TempDir(), "!invalid-key=secret-marker\n"))
+	if err == nil || strings.Contains(err.Error(), "secret-marker") {
+		t.Fatalf("expected safe error, got %v", err)
+	}
+}
+
+func TestContactConfig(t *testing.T) {
+	unsetEnv(t, "LITKIT_OPENALEX_API_KEY", "LITKIT_CONTACT_EMAIL")
+	cfg, err := loadFrom(writeEnv(t, t.TempDir(), "LITKIT_OPENALEX_API_KEY=marker\nLITKIT_CONTACT_EMAIL=mail@example.org\n"))
+	if err != nil || cfg.OpenAlexAPIKey != "marker" || cfg.ContactEmail != "mail@example.org" {
+		t.Fatalf("contact config not loaded: %v", err)
 	}
 }

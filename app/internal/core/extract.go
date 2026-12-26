@@ -4,7 +4,7 @@
 //   - 以 [@citeKey] 占位符为锚点，向前后找句末标点确定句子边界
 //   - 多语种句末标点：.  。  ！  ？  ？  ；  ．
 //   - 一句多引：同一句含多个 [@citeKey] → 每个 citeKey 各一条 PaperRef，共享 sentence_hash
-//   - 跳过非正文区（代码块、参考文献列表、表格——与 lint verify 的 body 提取一致）
+//   - 保护代码和文献表，纳入表格及附录。
 //
 // 与 manuscript.go 共用占位符分组逻辑。
 
@@ -13,8 +13,8 @@ package core
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"litkit/internal/util/textutil"
@@ -28,12 +28,6 @@ type CiteSentence struct {
 	Line         int    // 在正文中的行号（1 起）
 }
 
-// codeBlockRe 匹配 Markdown 代码块（``` 或 ~~~），排除其中内容。
-var codeBlockRe = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~")
-
-// skipBlockRe 匹配应跳过的非正文段：参考文献、表格。
-var skipBlockRe = regexp.MustCompile(`(?i)(?sm)^#+\s*(参考文献|references|bibliography)\s*$.*`)
-
 // isSentenceEnd 判断 rune 是否为句末标点。
 func isSentenceEnd(r rune) bool {
 	switch r {
@@ -45,53 +39,58 @@ func isSentenceEnd(r rune) bool {
 	return false
 }
 
-// isLetter 判断 rune 是否为字母。
-func isLetter(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+// ExtractCiteSentences 用与核验、排版相同的正文范围提取引用句。
+func ExtractCiteSentences(body string) []CiteSentence {
+	lines, _, _ := textutil.CitationLines(strings.Split(body, "\n"))
+	// 软换行仍属同一段，标题和表格行各自独立，永远保留原始行号。
+	var result []CiteSentence
+	seen := map[string]bool{}
+	for start := 0; start < len(lines); {
+		end := start + 1
+		if !separateLine(lines[start]) {
+			for end < len(lines) && !separateLine(lines[end]) {
+				end++
+			}
+		}
+		block := strings.Join(lines[start:end], "\n")
+		result = append(result, extractBlock(block, start, seen)...)
+		start = end
+	}
+	return result
 }
 
-// ExtractCiteSentences 从手稿正文中提取所有引用句。
-//
-// body 应为排除代码块/参考文献/表格后的正文（与 lint verify body 提取一致）。
-// 返回 slice 按 citeKey 出现顺序排列。
-func ExtractCiteSentences(body string) []CiteSentence {
-	// 跳过代码块、参考文献段
-	body = codeBlockRe.ReplaceAllString(body, "")
-	body = skipBlockRe.ReplaceAllString(body, "")
+func separateLine(line string) bool {
+	t := strings.TrimSpace(line)
+	return t == "" || t[0] == '#' || t[0] == '|'
+}
 
-	matches := textutil.CitationRE.FindAllStringSubmatchIndex(body, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-
+func extractBlock(body string, offset int, seen map[string]bool) []CiteSentence {
 	var result []CiteSentence
-	seen := map[string]bool{} // "citeKey:hash" 去重
-
+	matches := textutil.CitationRE.FindAllStringSubmatchIndex(body, -1)
 	for _, m := range matches {
 		citeKeys := textutil.CiteKeys(body[m[2]:m[3]])
 		if len(citeKeys) == 0 {
 			continue
 		}
 
-		// 向前找句末标点（字节偏移）；无标点时以段落/标题边界兜底，
-		// 避免把文首标题与前面整段正文都算进"引用句"。
 		sentStart := 0
-		before := body[:m[0]]
-		if idx := lastSentenceEndByte(before); idx >= 0 {
-			sentStart = idx
-		}
-		if ps := paragraphStartBefore(before); ps > sentStart {
-			sentStart = ps
+		for end := m[0]; end > sentStart; {
+			r, size := utf8.DecodeLastRuneInString(body[sentStart:end])
+			if sentenceEnd(body, r, end) {
+				sentStart = end
+				break
+			}
+			end -= size
 		}
 
-		// 向后找句末标点（字节偏移）；同样以段落/标题边界兜底。
-		after := body[m[1]:]
 		sentEnd := len(body)
-		if idx := nextSentenceEndByte(after); idx >= 0 {
-			sentEnd = m[1] + idx
-		}
-		if pe := paragraphEndAfter(after); pe >= 0 && m[1]+pe < sentEnd {
-			sentEnd = m[1] + pe
+		for pos := m[1]; pos < sentEnd; {
+			r, size := utf8.DecodeRuneInString(body[pos:sentEnd])
+			pos += size
+			if sentenceEnd(body, r, pos) {
+				sentEnd = pos
+				break
+			}
 		}
 
 		sentence := strings.TrimSpace(body[sentStart:sentEnd])
@@ -110,16 +109,11 @@ func ExtractCiteSentences(body string) []CiteSentence {
 		hash := hex.EncodeToString(sum[:])[:16]
 
 		// 计算行号：统计锚点前的换行数
-		lineNo := 1
-		for _, b := range body[:m[0]] {
-			if b == '\n' {
-				lineNo++
-			}
-		}
+		lineNo := offset + 1 + strings.Count(body[:m[0]], "\n")
 
 		for _, citeKey := range citeKeys {
 			citeKey = strings.TrimSpace(citeKey)
-			key := citeKey + ":" + hash
+			key := strings.ToLower(citeKey) + ":" + hash
 			if !seen[key] {
 				seen[key] = true
 				result = append(result, CiteSentence{CiteKey: citeKey, SentenceHash: hash, Sentence: sentence, Line: lineNo})
@@ -129,95 +123,29 @@ func ExtractCiteSentences(body string) []CiteSentence {
 	return result
 }
 
-// paragraphStartBefore 返回 before 中当前段落的起点（最后一个空行或标题行之后）。
-// 引用句不得跨越段落/标题；软换行（单换行）仍视为同段，避免截断跨行句子。
-func paragraphStartBefore(before string) int {
-	start := 0
-	if i := strings.LastIndex(before, "\n\n"); i >= 0 {
-		start = i + 2
+// 左右扫描使用同一判定。小数、缩写和标识符里的点不截断定量结果。
+func sentenceEnd(body string, r rune, end int) bool {
+	if r != '.' && r != '．' {
+		return isSentenceEnd(r)
 	}
-	if i := strings.LastIndex(before, "\n#"); i >= 0 && i+1 > start {
-		start = i + 1
+	if end == len(body) {
+		return true
 	}
-	// 文首即为标题行（无前导换行）
-	if strings.HasPrefix(before, "#") {
-		if i := strings.Index(before, "\n"); i >= 0 && i+1 > start {
-			start = i + 1
+	next, _ := utf8.DecodeRuneInString(body[end:])
+	if unicode.IsDigit(next) {
+		return false
+	}
+	if r == '．' {
+		return true
+	}
+	if !unicode.IsSpace(next) {
+		return false
+	}
+	before := body[:end]
+	for _, abbr := range []string{"et al.", "e.g.", "i.e.", "vs.", "Dr.", "Fig."} {
+		if strings.HasSuffix(before, abbr) {
+			return false
 		}
 	}
-	return start
-}
-
-// paragraphEndAfter 返回 after 中当前段落的终点（下一个空行或标题行之前），未找到返回 -1。
-func paragraphEndAfter(after string) int {
-	end := -1
-	if i := strings.Index(after, "\n\n"); i >= 0 {
-		end = i
-	}
-	if i := strings.Index(after, "\n#"); i >= 0 && (end < 0 || i < end) {
-		end = i
-	}
-	return end
-}
-
-// lastSentenceEndByte 在 before 中从后向前找句末标点，返回标点后的下一个字节位置。
-// 未找到返回 -1。
-//
-//nolint:gocyclo // 标点判断涉及多种字符，展开为 switch 是惯用做法。
-func lastSentenceEndByte(before string) int {
-	// 从后向前遍历 rune
-	runes := []rune(before)
-	for i := len(runes) - 1; i >= 0; i-- {
-		c := runes[i]
-		switch c {
-		case '。', '．', '！', '？', '!', '?', '；', ';':
-			// 跳过标点及后续空白
-			j := i + 1
-			for j < len(runes) && (runes[j] == ' ' || runes[j] == '\t' || runes[j] == '\n' || runes[j] == '\r') {
-				j++
-			}
-			// 将 rune 偏移转为字节偏移
-			return runeOffsetToByte(before, j)
-		case '.':
-			// 英文句点：前面是字母且后面是空格/大写 → 句点
-			if i > 0 && isLetter(runes[i-1]) {
-				if i+1 < len(runes) && (runes[i+1] == ' ' || runes[i+1] == '\t' || runes[i+1] == '\n' || runes[i+1] == '\r') {
-					j := i + 1
-					for j < len(runes) && (runes[j] == ' ' || runes[j] == '\t' || runes[j] == '\n' || runes[j] == '\r') {
-						j++
-					}
-					return runeOffsetToByte(before, j)
-				}
-			}
-		}
-	}
-	return -1
-}
-
-// nextSentenceEndByte 在 after 中从前往后找句末标点，返回标点后的字节偏移（含标点）。
-// 未找到返回 -1。
-func nextSentenceEndByte(after string) int {
-	runes := []rune(after)
-	for i, c := range runes {
-		switch c {
-		case '。', '．', '！', '？', '!', '?', '；', ';':
-			return runeOffsetToByte(after, i+1)
-		case '.':
-			// 句点：后面有非字母（或字符串结尾）→ 句点
-			if i+1 >= len(runes) || !isLetter(runes[i+1]) {
-				return runeOffsetToByte(after, i+1)
-			}
-		}
-	}
-	return -1
-}
-
-// runeOffsetToByte 将字符串中第 n 个 rune 的偏移转为字节偏移。
-func runeOffsetToByte(s string, n int) int {
-	pos := 0
-	for i := 0; i < n && pos < len(s); i++ {
-		_, size := utf8.DecodeRuneInString(s[pos:])
-		pos += size
-	}
-	return pos
+	return true
 }

@@ -18,17 +18,19 @@ import (
 	"litkit/internal/config"
 	"litkit/internal/core"
 	"litkit/internal/csl"
-	"litkit/internal/lint"
 	"litkit/internal/model"
 )
 
 // manuscriptOutput 默认输出（精简视图 + 产物清单，FR-IFACE-04）。
 type manuscriptOutput struct {
-	Clusters    []core.CitationCluster `json:"clusters,omitempty"`
-	CitationMap map[string]string      `json:"citationMap"`
-	Papers      []model.PaperSummary   `json:"papers"`
-	Unresolved  []string               `json:"unresolved"`
-	Files       map[string]string      `json:"files"`
+	UnresolvedDetails []core.UnresolvedCitation `json:"unresolvedDetails,omitempty"`
+	Warnings          []string                  `json:"warnings,omitempty"`
+	OmittedAbstracts  []core.OmittedAbstract    `json:"omittedAbstracts,omitempty"`
+	Clusters          []core.CitationCluster    `json:"clusters,omitempty"`
+	CitationMap       map[string]string         `json:"citationMap"`
+	Papers            []model.PaperSummary      `json:"papers"`
+	Unresolved        []string                  `json:"unresolved"`
+	Files             map[string]string         `json:"files"`
 }
 
 // 产物目录权限（对齐仓库惯例 0750，gosec G301）。
@@ -71,21 +73,21 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 			strict, _ := cmd.Flags().GetBool("strict")
 			keep, _ := cmd.Flags().GetBool("keep-references")
 			showClusters, _ := cmd.Flags().GetBool("clusters")
-			prefix, body, refs := lint.SplitManuscript(string(src))
-			resolved, err := core.ResolveWithOptions(cmd.Context(), st, f, body, allow)
+			resolved, err := core.ResolveWithOptions(cmd.Context(), st, f, string(src), allow)
 			if err != nil {
 				return err
 			}
+			out := newManuscriptOutput(resolved)
 			if strict && len(resolved.Unresolved) > 0 {
-				if err := printJSON(manuscriptOutput{CitationMap: map[string]string{}, Papers: model.SummarizePapers(resolved.Papers), Unresolved: resolved.Unresolved, Files: map[string]string{}}); err != nil {
+				if err := printJSON(out); err != nil {
 					return err
 				}
 				return &exitError{code: 1}
 			}
-			if refs != "" && len(resolved.Papers) > 0 && !keep {
+			if resolved.HasRefs && len(resolved.Papers) > 0 && !keep {
 				return &paramError{msg: "manuscript: 已存在参考文献节，移除该节后自动生成，或用 --keep-references 保留原列表并人工核对编号"}
 			}
-			res, err := formatDraft(resolved, style, prefix, refs, showClusters)
+			res, err := core.FormatManuscript(resolved, style)
 			if err != nil {
 				return err
 			}
@@ -111,9 +113,6 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 			// 正文用自描述标记（[@doi:{DOI} — 标题]），便于人工核查引用指向。
 			if preview {
 				pres := core.FormatPreview(resolved)
-				if refs != "" {
-					pres.Bibliography = nil
-				}
 				p, err := core.WritePreviewOutput(outDir, base, ts, pres, core.RefListHeading(lang))
 				if err != nil {
 					return err
@@ -121,13 +120,13 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 				files["formatted.preview.md"] = p
 			}
 
-			return printJSON(manuscriptOutput{
-				CitationMap: res.CitationMap,
-				Clusters:    res.Clusters,
-				Papers:      model.SummarizePapers(res.Papers),
-				Unresolved:  res.Unresolved,
-				Files:       files,
-			})
+			out.CitationMap = res.CitationMap
+			out.Files = files
+			out.OmittedAbstracts = core.OmittedAbstracts(res.Papers)
+			if showClusters {
+				out.Clusters = res.Clusters
+			}
+			return printJSON(out)
 		},
 	}
 	cmd.Flags().String("type", "", "选择项目论文类型")
@@ -141,6 +140,23 @@ func newManuscriptCmd(d *deps) *cobra.Command {
 	cmd.Flags().Bool("docx", false, "生成 Word（需 Pandoc）")
 	cmd.Flags().StringP("output-dir", "o", "", "输出目录（默认 WORK_DIR/outputs）")
 	return cmd
+}
+
+func newManuscriptOutput(resolved *core.ResolvedManuscript) manuscriptOutput {
+	out := manuscriptOutput{
+		CitationMap:       map[string]string{},
+		Papers:            model.SummarizePapers(resolved.Papers),
+		Unresolved:        resolved.Unresolved,
+		UnresolvedDetails: resolved.UnresolvedDetails,
+		Files:             map[string]string{},
+	}
+	if resolved.TitleMatched {
+		out.Warnings = append(out.Warnings, "按题名反查的文献请核对作者、年份与标识符。")
+	}
+	if resolved.HasRefs {
+		out.Warnings = append(out.Warnings, "原参考文献列表需保留时，请人工核对文中编号和条目。")
+	}
+	return out
 }
 
 // reserveStamp 用同目录独占标记协调并发进程；重试时也避开已完成或残缺的整套产物。
@@ -203,28 +219,4 @@ func writeManuscriptArtifacts(outDir, base, ts string, res *core.ManuscriptResul
 		}
 	}
 	return files, nil
-}
-
-func formatDraft(resolved *core.ResolvedManuscript, style *csl.Style, prefix, refs string, showClusters bool) (*core.ManuscriptResult, error) {
-	if prefix != "" {
-		resolved.HadBOM = strings.HasPrefix(prefix, "\uFEFF")
-		prefix = strings.TrimPrefix(prefix, "\uFEFF")
-		for i := range resolved.Items {
-			resolved.Items[i].Start += len(prefix)
-			resolved.Items[i].End += len(prefix)
-		}
-	}
-	resolved.Source = prefix + resolved.Source + refs
-	res, err := core.FormatManuscript(resolved, style)
-	if err != nil {
-		return nil, err
-	}
-
-	if refs != "" {
-		res.Bibliography = nil
-	}
-	if !showClusters {
-		res.Clusters = nil
-	}
-	return res, nil
 }

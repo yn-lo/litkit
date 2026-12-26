@@ -189,12 +189,8 @@ func TestRound2_SelectedLanguageNotIgnored(t *testing.T) {
 	if _, err := lint.InitPaperType(dir, "review", "zh", false); err != nil {
 		t.Fatal(err)
 	}
-	spec, err := loadVerifySpec(dir, "", "en")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if spec.Lang != "en" {
-		t.Fatalf("requested en but auto-selected %s/%s", spec.PaperType, spec.Lang)
+	if _, err := loadVerifySpec(dir, "", "en"); exitCodeOf(err) != 2 {
+		t.Fatalf("不应静默改用另一种语言或内置模板: %v", err)
 	}
 }
 

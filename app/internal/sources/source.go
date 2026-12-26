@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -20,23 +21,50 @@ import (
 
 // SearchOptions 检索参数（远程检索仅 keyword 模式，FR-SEARCH-07）。
 type SearchOptions struct {
-	MaxResults int    // 每源最大条数；0 表示由源决定默认
-	Year       int    // 精确年份过滤；0 表示不过滤
-	Since      int    // 起始年份（含）范围过滤；0 表示不过滤。与 Year 互斥，Year 优先
-	Mode       string // 检索等级："" 或 "tiab"（题目+摘要+关键词，源支持时）；"full"（全文）
+	Record     *model.SourceRecord // 每次调用独立，不跨请求复用
+	MaxResults int                 // 每源最大条数；0 表示由源决定默认
+	Year       int                 // 精确年份过滤；0 表示不过滤
+	Since      int                 // 起始年份（含）范围过滤；0 表示不过滤。与 Year 互斥，Year 优先
+	Mode       string              // 检索等级："" 或 "tiab"（题目+摘要+关键词，源支持时）；"full"（扩展检索字段）
 	// RequireAbstract 要求源端只返回带摘要的记录。调用方默认丢弃无摘要论文时开启，
 	// 支持的源把该条件下推到服务端，避免「先按 -n 截断、后本地过滤」导致整源召回为空
 	// （FR-SEARCH-03）。不支持该条件的源忽略本字段。
 	RequireAbstract bool
 }
 
+// recordQuery 在注入联系信息和凭据前记录检索式，只接受检索相关字段。
+func (o SearchOptions) recordQuery(mode string, q url.Values) {
+	if o.Record == nil {
+		return
+	}
+	o.Record.Mode = mode
+	o.Record.Parameters = make(map[string]string)
+	for _, name := range []string{"term", "query", "search", "search_query", "filter", "year", "datetype", "mindate", "maxdate", "sort", "sortBy", "sortOrder", "start", "retmax", "rows", "per-page", "pageSize", "limit", "interval", "localTerms"} {
+		if q.Has(name) {
+			o.Record.Parameters[name] = q.Get(name)
+		}
+	}
+	if o.Mode == modeFull && mode != modeFull {
+		o.warn("该源不支持扩展检索范围")
+	}
+}
+
+func (o SearchOptions) warn(message string) {
+	if o.Record != nil && !slices.Contains(o.Record.Warnings, message) {
+		o.Record.Warnings = append(o.Record.Warnings, message)
+	}
+}
+
 // FilterYears 按最终著录年份过滤。源端可能同时匹配在线发表和卷期出版日期。
 func (o SearchOptions) FilterYears(papers []model.Paper) []model.Paper {
+	before := len(papers)
 	if o.Year != 0 {
-		return slices.DeleteFunc(papers, func(p model.Paper) bool { return p.Year != o.Year })
+		papers = slices.DeleteFunc(papers, func(p model.Paper) bool { return p.Year != o.Year })
+	} else if o.Since != 0 {
+		papers = slices.DeleteFunc(papers, func(p model.Paper) bool { return p.Year < o.Since })
 	}
-	if o.Since != 0 {
-		return slices.DeleteFunc(papers, func(p model.Paper) bool { return p.Year < o.Since })
+	if o.Record != nil {
+		o.Record.FilteredYear += before - len(papers)
 	}
 	return papers
 }
@@ -48,7 +76,7 @@ const (
 )
 
 // 检索等级常量（FR-SEARCH-12）。
-// tiab 为默认：题目+摘要+关键词（源支持时）；full 为全文（高级选项，误检率较高）。
+// tiab 为默认：题目+摘要+关键词（源支持时）；full 扩展到源支持的字段（高级选项，误检率较高）。
 const (
 	modeTiab = "tiab"
 	modeFull = "full"
@@ -62,8 +90,6 @@ const (
 // HTTP 请求头常量。
 const (
 	defaultUserAgent = "litkit/0.1 (https://github.com/litkit/litkit)"
-	// mailUserAgent 带 mailto 的 UA：Crossref/OpenAlex 的 polite pool 要求
-	mailUserAgent = "litkit/0.1 (mailto:litkit-tool@users.noreply.github.com)"
 )
 
 // DefaultSource 可选接口：源是否参与未显式 -s 的默认检索。
@@ -91,7 +117,7 @@ func IsDefaultEnabled(s PaperSource) bool {
 // 新增源只需实现本接口并在 registry 注册（FR-SRC-18）。
 // 无摘要源不纳入默认检索，须显式选用（FR-SRC-19）。
 type PaperSource interface {
-	// Name 源标识（如 "arxiv"、"pubmed"），全小写，用作注册键与缓存键。
+	// Name 源标识（如 "arxiv"、sourcePubmed），全小写，用作注册键与缓存键。
 	Name() string
 	// Search 检索（ctx 控制超时与取消）；单源失败由调用方归入 errors（FR-SEARCH-01）。
 	Search(ctx context.Context, query string, opts SearchOptions) ([]model.Paper, error)
@@ -99,13 +125,31 @@ type PaperSource interface {
 	HasAbstract() bool
 }
 
+// apiStatus 只检查上游错误信号，不转发可能包含凭据的错误正文。
+type apiStatus struct {
+	Error  any    `json:"error"`
+	Errors []any  `json:"errors"`
+	Status string `json:"status"`
+}
+
+func (s apiStatus) validate(missing bool) error {
+	if s.Error != nil || len(s.Errors) > 0 || (s.Status != "" && s.Status != "ok") {
+		return fmt.Errorf("API 报错")
+	}
+	if missing {
+		return fmt.Errorf("响应缺少结果列表")
+	}
+	return nil
+}
+
 // BaseSource 提供源适配器公共逻辑：HTTP 客户端、每源限速器、统一 Do 方法。
 //
 // 各源以嵌入方式复用；自身只实现 Name/Search/HasAbstract 与解析逻辑。
 type BaseSource struct {
-	name    string
-	http    *httpclient.Client
-	limiter *ratelimit.Limiter
+	name                 string
+	http                 *httpclient.Client
+	limiter              *ratelimit.Limiter
+	apiKey, contactEmail string
 	// defaultEnabled 是否参与未显式 -s 的默认检索（默认 true；见 DefaultSource）。
 	defaultEnabled bool
 }
@@ -136,10 +180,24 @@ func (b BaseSource) HTTPClient() *httpclient.Client { return b.http }
 // 流程：限速器取令牌（Wait）→ HTTP 客户端执行（含 429/503 退避重试）。
 // ctx 取消会同时中断限速等待与重试等待。
 func (b BaseSource) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
-	if err := b.limiter.Wait(ctx); err != nil {
-		return nil, fmt.Errorf("%s rate limit: %w", b.name, err)
+	// 检索和反查在同一入口注入，仅发送给配置对应的源。
+	if b.name == sourcePubmed || b.apiKey != "" || b.contactEmail != "" {
+		req = req.Clone(ctx)
+		q := req.URL.Query()
+		if b.apiKey != "" {
+			q.Set("api_key", b.apiKey)
+		}
+		if b.name == sourcePubmed {
+			q.Set("tool", "litkit")
+			if b.contactEmail != "" {
+				q.Set("email", b.contactEmail)
+			}
+		} else if b.contactEmail != "" {
+			q.Set("mailto", b.contactEmail)
+		}
+		req.URL.RawQuery = q.Encode()
 	}
-	return b.http.Do(ctx, req)
+	return b.http.DoLimited(ctx, req, b.limiter.Wait)
 }
 
 // maxResponseBytes 单个检索/元数据响应体上限（防超大或恶意响应耗尽内存）。
@@ -162,25 +220,25 @@ func (b BaseSource) get(ctx context.Context, req *http.Request) ([]byte, error) 
 // search 通用「GET JSON → parse」检索骨架，并为各源注入统一的错误前缀。
 //
 // 各 JSON 语料源（openalex/crossref/doaj）复用，消除逐源雷同的 Search 方法体
-// （dupl 检查要求）。name 用作错误前缀；ua 为 User-Agent；build 负责拼 URL；
+// （dupl 检查要求）。build 负责拼 URL；
 // parse 负责解析厂商响应。
-func (b BaseSource) search(ctx context.Context, name, ua string, build func() (string, error), parse func([]byte) ([]model.Paper, error)) ([]model.Paper, error) {
+func (b BaseSource) search(ctx context.Context, opts SearchOptions, build func() (string, error), parse func([]byte, *model.SourceRecord) ([]model.Paper, error)) ([]model.Paper, error) {
 	u, err := build()
 	if err != nil {
-		return nil, fmt.Errorf("%s search: %w", name, err)
+		return nil, fmt.Errorf("%s search: %w", b.name, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%s search: %w", name, err)
+		return nil, fmt.Errorf("%s search: %w", b.name, err)
 	}
-	req.Header.Set("User-Agent", ua)
+	req.Header.Set("User-Agent", defaultUserAgent)
 	data, err := b.get(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("%s search: %w", name, err)
+		return nil, fmt.Errorf("%s search: %w", b.name, err)
 	}
-	papers, err := parse(data)
+	papers, err := parse(data, opts.Record)
 	if err != nil {
-		return nil, fmt.Errorf("%s search: %w", name, err)
+		return nil, fmt.Errorf("%s search: %w", b.name, err)
 	}
 	return papers, nil
 }

@@ -3,7 +3,7 @@
 // 职责：
 //   - 并发扇出到 registry 中所有（或指定）源（FR-SEARCH-01）
 //   - 单源失败隔离：归入 SearchResult.Errors，不中断整体
-//   - 三级去重：DOI > 归一化标题 > ID（FR-SEARCH-02）
+//   - 优先核对强标识符和版本，无共同标识时由题名与其他证据联合判断（FR-SEARCH-02）
 //   - 无摘要过滤：默认丢弃 Abstract 空串的论文（FR-SEARCH-03）
 //   - 结果入库：去重后的论文 upsert 进本地文献库（FR-LIB-01/06），
 //     带摘要的论文自动分配 cite_key 并回填到输出；入库失败不阻断检索
@@ -39,7 +39,7 @@ type SearchOptions struct {
 	Year int `json:"year,omitempty"`
 	// Since 起始年份（含）范围过滤；0 表示不过滤。与 Year 互斥，Year 优先。
 	Since int `json:"since,omitempty"`
-	// Mode 检索等级："" 或 "tiab"（默认，题目+摘要+关键词，源支持时）；"full"（全文）。
+	// Mode 检索等级："" 或 "tiab"（默认，题目+摘要+关键词，源支持时）；"full"（扩展字段）。
 	Mode string `json:"mode,omitempty"`
 	// KeepNoAbstract 保留无摘要论文（默认过滤，FR-SEARCH-03）。
 	KeepNoAbstract  bool `json:"keepNoAbstract,omitempty"`
@@ -95,13 +95,11 @@ func (s *Searcher) Search(ctx context.Context, query string, opts SearchOptions)
 		return result, nil
 	}
 
-	// 整体检索超时：调用方 ctx 无 deadline 且配置了超时时，派生子 context
+	// 子 context 同时遵守调用方和本次检索中更早的 deadline。
 	if s.searchTimeoutMS > 0 {
-		if _, ok := ctx.Deadline(); !ok {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, time.Duration(s.searchTimeoutMS)*time.Millisecond)
-			defer cancel()
-		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(s.searchTimeoutMS)*time.Millisecond)
+		defer cancel()
 	}
 
 	srcs := s.selectSources(opts.Sources, opts.KeepNoAbstract)
@@ -111,14 +109,19 @@ func (s *Searcher) Search(ctx context.Context, query string, opts SearchOptions)
 
 	// 每个协程只写自己的槽位。按注册表顺序合并，先返回的源不获得额外优先权。
 	results := make([][]model.Paper, len(srcs))
+	records := make([]model.SourceRecord, len(srcs))
 	errs := make([]error, len(srcs))
 	var wg sync.WaitGroup
 	for i, src := range srcs {
-		wg.Go(func() { results[i], errs[i] = s.searchOne(ctx, src, query, opts) })
+		wg.Go(func() { results[i], errs[i] = s.searchOne(ctx, src, query, opts, &records[i]) })
 	}
 	wg.Wait()
 	var allPapers []model.Paper
 	for i, src := range srcs {
+		result.Sources[src.Name()] = records[i]
+		if len(records[i].Warnings) > 0 {
+			result.Warnings[src.Name()] = records[i].Warnings
+		}
 		if errs[i] != nil {
 			result.Errors = append(result.Errors, model.SourceError{Source: src.Name(), Error: errs[i].Error()})
 			continue
@@ -127,8 +130,9 @@ func (s *Searcher) Search(ctx context.Context, query string, opts SearchOptions)
 		allPapers = append(allPapers, results[i]...)
 	}
 
-	// 三级去重
+	// 跨源去重
 	merged := dedupPapers(allPapers)
+	result.Deduplicated = len(allPapers) - len(merged)
 	// 无摘要过滤
 	if !opts.KeepNoAbstract {
 		before := len(merged)
@@ -136,7 +140,9 @@ func (s *Searcher) Search(ctx context.Context, query string, opts SearchOptions)
 		result.FilteredNoAbstract = before - len(merged)
 	}
 	// 排除筛查（先排除后入库）
+	before := len(merged)
 	merged = filterExcluded(merged, opts.Exclude)
+	result.FilteredExcluded = before - len(merged)
 	// 入库：默认要求摘要（FR-LIB-01）；失败不阻断检索，但必须可见（否则 citeKey 为空却无提示）
 	if s.store != nil && !opts.NoStore {
 		var perrs []model.SourceError
@@ -197,7 +203,18 @@ func (s *Searcher) persist(papers []model.Paper, allowNoAbstract bool) ([]model.
 		if !allowNoAbstract && !papers[i].HasAbstract() {
 			continue
 		}
-		citeKey, _, err := s.store.UpsertPaper(papers[i])
+		citeKey, inserted, err := s.store.UpsertPaper(papers[i])
+		if err == nil && !inserted {
+			// 库内更新可能保留原摘要和作者，输出和 citeKey 回查须一致。
+			var record *model.Paper
+			record, err = s.store.GetByCiteKey(citeKey)
+			if err == nil && record == nil {
+				err = fmt.Errorf("未找到刚更新的记录 %s", citeKey)
+			}
+			if err == nil {
+				papers[i] = *record
+			}
+		}
 		if err != nil {
 			failed++
 			if firstErr == nil {
@@ -245,8 +262,10 @@ func (s *Searcher) selectSources(names []string, keepNoAbstract bool) []sources.
 }
 
 // searchOne 单源检索（含参数装配）。
-func (s *Searcher) searchOne(ctx context.Context, src sources.PaperSource, query string, opts SearchOptions) ([]model.Paper, error) {
+func (s *Searcher) searchOne(ctx context.Context, src sources.PaperSource, query string, opts SearchOptions, record *model.SourceRecord) ([]model.Paper, error) {
+	record.Window = opts.MaxResults
 	sourceOpts := sources.SearchOptions{
+		Record:     record,
 		MaxResults: opts.MaxResults,
 		Year:       opts.Year,
 		Since:      opts.Since,
@@ -256,9 +275,38 @@ func (s *Searcher) searchOne(ctx context.Context, src sources.PaperSource, query
 	}
 	papers, err := src.Search(ctx, query, sourceOpts)
 	if err != nil {
+		record.Error = recordError(err)
 		return nil, err
 	}
-	return sourceOpts.FilterYears(papers), nil
+	papers = sourceOpts.FilterYears(papers)
+	record.Returned = len(papers) + record.FilteredYear + record.FilteredKeyword + record.FilteredLimit
+	record.LimitReached = record.Returned >= record.Window || record.FilteredLimit > 0 || (record.UpstreamTotal != nil && *record.UpstreamTotal > record.Returned)
+	// 仅记录单源候选的过滤原因。实际过滤在合并后执行，允许其他源补全。
+	candidates := papers
+	if !opts.KeepNoAbstract {
+		candidates = filterByAbstract(candidates)
+		record.FilteredNoAbstract = len(papers) - len(candidates)
+	}
+	record.FilteredExcluded = len(candidates) - len(filterExcluded(candidates, opts.Exclude))
+	return papers, nil
+}
+
+// recordError 记录可分享的分类，不向检索存档传递原始网络错误或 URL。
+func recordError(err error) string {
+	msg := err.Error()
+	if status := httpStatusRe.FindString(msg); status != "" {
+		return status
+	}
+	switch {
+	case strings.Contains(msg, "API 报错"):
+		return "upstream error"
+	case strings.Contains(msg, "响应") || strings.Contains(msg, "parse"):
+		return "invalid response"
+	case ShortError(msg) == "timeout":
+		return "timeout"
+	default:
+		return "request failed"
+	}
 }
 
 // dedupPapers 优先核对 DOI、PMID 和 arXiv，缺失时才按题名与首位作者回退。
@@ -277,7 +325,7 @@ func dedupPapers(papers []model.Paper) []model.Paper {
 		if p.ID == "" {
 			p.ID = p.ComputeID()
 		}
-		keys := []string{p.DOI, p.PMID, p.ArXivID, textutil.NormalizeTitle(p.Title), p.ID}
+		keys := []string{p.DOI, p.PMID, p.ArXivID, textutil.NormalizeTitle(p.Title)}
 		strong, weak := -1, -1
 		ambiguous, blocked := false, false
 		for j, v := range keys {
@@ -293,7 +341,7 @@ func dedupPapers(papers []model.Paper) []model.Paper {
 						blocked = true
 					}
 					strong = idx
-				case !conflict && p.CompatibleAuthor(other):
+				case !conflict && j == len(keys)-1 && p.CorroboratesTitle(other):
 					if weak >= 0 && weak != idx {
 						ambiguous = true
 					}
@@ -331,7 +379,7 @@ func ambiguousIdentity(p, other model.Paper, matched, idx int) bool {
 //
 //nolint:gocyclo // 字段逐一合并，圈复杂度结构性偏高（ponytail: 上限 30，重构不增益可读性）
 func mergePapers(existing, incoming model.Paper) model.Paper {
-	if incoming.HasAbstract() && (!existing.HasAbstract() || (existing.AbstractSource == "ai" && incoming.AbstractSource != "ai")) {
+	if incoming.HasAbstract() && (!existing.HasAbstract() || incoming.PreserveAbstract(existing)) {
 		existing.Abstract = incoming.Abstract
 		existing.AbstractSource = incoming.AbstractSource
 	}
@@ -394,6 +442,7 @@ func mergePapers(existing, incoming model.Paper) model.Paper {
 	if existing.Language == "" {
 		existing.Language = incoming.Language
 	}
+	existing.ID = existing.ComputeID()
 	return existing
 }
 

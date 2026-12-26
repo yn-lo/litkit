@@ -80,10 +80,11 @@ const (
 	defaultBackoffBaseMS = 200  // 指数退避基准 200ms
 	arxivRPS             = 0.33 // arXiv: 1 req/3s（官方要求）
 	pubmedRPS            = 2.0  // PubMed: 3 req/s 无 key，保守取 2
-	pubmedBurst          = 3    // PubMed: 令牌桶 burst
-	openalexRPS          = 2.0  // OpenAlex: polite pool 10 RPS，保守取 2
-	crossrefRPS          = 2.0  // Crossref: 官方 polite pool 高限额，保守取 2
-	doajRPS              = 1.0  // DOAJ: 免费公共 API，保守取 1 RPS
+	pubmedKeyRPS         = 8.0
+	pubmedBurst          = 1   // PubMed: 令牌桶 burst
+	openalexRPS          = 2.0 // OpenAlex: polite pool 10 RPS，保守取 2
+	crossrefRPS          = 2.0 // Crossref: 官方 polite pool 高限额，保守取 2
+	doajRPS              = 1.0 // DOAJ: 免费公共 API，保守取 1 RPS
 )
 
 // newHTTPClient 构造标准 HTTP 客户端（按 config 注入超时、重试次数与代理）。
@@ -118,17 +119,27 @@ func NewDefaultRegistry(cfg *config.Config, proxy *url.URL) *Registry {
 
 	// arXiv：1 req/3s ≈ 0.33 RPS, burst 1（官方要求）
 	r.Register(NewArxivSource(httpc, ratelimit.New(arxivRPS, 1)))
-	// PubMed：3 req/s（无 key），保守取 2 RPS, burst 3；有 key 时上游允许 10 req/s
-	r.Register(NewPubmedSource(httpc, ratelimit.New(pubmedRPS, pubmedBurst), cfg.PubMedAPIKey))
+	// PubMed：3 req/s（无 key），保守取 2 RPS, burst 1；有 key 时取 8 RPS
+	pubRate := pubmedRPS
+	if cfg.PubMedAPIKey != "" {
+		pubRate = pubmedKeyRPS
+	}
+	pubmed := NewPubmedSource(httpc, ratelimit.New(pubRate, pubmedBurst), cfg.PubMedAPIKey)
+	pubmed.contactEmail = cfg.ContactEmail
+	r.Register(pubmed)
 	// bioRxiv/medRxiv：官方无明确限速文档，取保守 1 RPS, burst 1
 	r.Register(NewBiorxivSource("biorxiv", httpc, ratelimit.New(1.0, 1)))
 	r.Register(NewBiorxivSource("medrxiv", httpc, ratelimit.New(1.0, 1)))
 	// Semantic Scholar：有 key 5000 req/h ≈ 1.4 RPS；无 key 取 1 RPS, burst 1
 	r.Register(NewSemanticScholarSource(cfg.SemanticScholarAPIKey, httpc, ratelimit.New(1.0, 1)))
 	// OpenAlex：polite pool 10 RPS 可用，保守取 2 RPS, burst 2
-	r.Register(NewOpenAlexSource(httpc, ratelimit.New(openalexRPS, 2)))
+	openalex := NewOpenAlexSource(httpc, ratelimit.New(openalexRPS, 2))
+	openalex.apiKey, openalex.contactEmail = cfg.OpenAlexAPIKey, cfg.ContactEmail
+	r.Register(openalex)
 	// Crossref：中文语料检索（FR-SRC-21），免 key，polite 取 2 RPS
-	r.Register(NewCrossrefSource(httpc, ratelimit.New(crossrefRPS, 1)))
+	crossref := NewCrossrefSource(httpc, ratelimit.New(crossrefRPS, 1))
+	crossref.contactEmail = cfg.ContactEmail
+	r.Register(crossref)
 	// DOAJ：中文 OA 期刊检索（FR-SRC-21），免 key，取 1 RPS
 	r.Register(NewDoajSource(httpc, ratelimit.New(doajRPS, 1)))
 	return r

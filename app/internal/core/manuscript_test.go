@@ -696,3 +696,67 @@ func TestWorkflowClusters(t *testing.T) {
 		t.Errorf("clusters %v invalid %v", res.CitationMap, res.Unresolved)
 	}
 }
+
+func TestCitationScopeAndBrokenMarkers(t *testing.T) {
+	store := newFakeStore()
+	store.papers["AAA"] = mustPaper("AAA", "Study", 2024, nil, "")
+	src := "\uFEFF---\r\ntitle: [@Ignore]\r\n---\r\n段落\r\n    续行[@AAA]。\r\n" +
+		"跨行 `示例\n[@Ignore]`，\\[@Ignore]。\n\n    [@Ignore]\n\n|表格[@AAA]|\n" +
+		"## 参考文献\n[1] 文献[@Ignore]\n## 附录\n补充[@AAA]。\n损坏[@BAD。\n别处[@XXX]。"
+	got := process(t, store, nil, src, "gb7714-2025")
+	if len(got.Clusters) != 3 || len(got.Unresolved) != 2 || strings.Contains(got.Text, "[@AAA]") ||
+		strings.Count(got.Text, "[@Ignore]") != 5 || !strings.Contains(got.Text, "损坏[@BAD。") {
+		t.Fatalf("范围或损坏标记有误: %q %+v", got.Text, got.Unresolved)
+	}
+	got.Restore.FormattedSHA256 = sha256Hex(got.Text)
+	if restored, err := RestoreDraft([]byte(got.Text), got.Restore); err != nil || string(restored) != src {
+		t.Errorf("restore %q %v", restored, err)
+	}
+}
+
+func TestManuscriptReferenceUsesFinalRecord(t *testing.T) {
+	st := newTestStore(t)
+	p := mustPaper("", "Study", 2024, []model.Author{{Family: "Smith"}, {Family: "Zhao"}}, "10.1/test")
+	p.Venue, p.Pages = "Journal", "31-49"
+	key, _, err := st.UpsertPaper(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Venue, p.Pages, p.Authors = "", "", p.Authors[:1]
+	local, doi := "[@"+key+"]", "[@doi:10.1/test]"
+	for _, input := range []string{local + " / " + doi, doi + " / " + local} {
+		got := process(t, st, &fakeFetcher{paper: &p}, input, "apa")
+		if len(got.Papers) != 1 || !strings.Contains(got.Bibliography[0], "Zhao") ||
+			!strings.Contains(got.Bibliography[0], "Journal, 31–49") {
+			t.Errorf("%s: %v", input, got.Bibliography)
+		}
+	}
+}
+
+type aliasFetcher map[string]model.Paper
+
+func (f aliasFetcher) Fetch(_ context.Context, kind, _ string) (*model.Paper, error) {
+	p := f[kind]
+	return &p, nil
+}
+
+func TestManuscriptCachedAliasKeepsLatestMetadata(t *testing.T) {
+	st := newTestStore(t)
+	p := mustPaper("", "Study", 2024, []model.Author{{Family: "Lee"}}, "10.1/alias")
+	f := aliasFetcher{"doi": p}
+	p.PMID = "445"
+	p.Venue = "Journal"
+	f["pmid"] = p
+	got, err := ResolveManuscript(t.Context(), st, f, "[@doi:10.1/alias] [@pmid:445] [@doi:10.1/alias]")
+	if err != nil || len(got.Papers) != 1 || got.Papers[0].Venue != "Journal" {
+		t.Fatalf("反查缓存覆盖了最后一次合并: %+v %v", got, err)
+	}
+}
+
+func TestMalformedGroupsNotIndexed(t *testing.T) {
+	text := "正文[@AAA,]。"
+	res, err := ResolveManuscript(t.Context(), newFakeStore(), nil, text)
+	if err != nil || len(res.UnresolvedDetails) != 1 || res.UnresolvedDetails[0].Reason != "malformed" || len(ExtractCiteSentences(text)) != 0 {
+		t.Fatalf("损坏的引用组不应进入索引与评分: %+v %v", res, err)
+	}
+}

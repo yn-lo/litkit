@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"litkit/internal/buildinfo"
 	"litkit/internal/config"
 	"litkit/internal/core"
 	"litkit/internal/model"
@@ -19,6 +20,7 @@ const exitCodePartialFailure = 3
 
 // searchOutput 默认输出（FR-IFACE-04：精简视图，面向 AI agent）。
 type searchOutput struct {
+	Warnings           map[string][]string  `json:"warnings,omitempty"`
 	Total              int                  `json:"total"`
 	SourceResults      map[string]int       `json:"sourceResults"`                // 源 → 命中条数（降噪；过滤前口径）
 	FilteredNoAbstract int                  `json:"filteredNoAbstract,omitempty"` // 因无摘要被剔除的条数
@@ -28,6 +30,7 @@ type searchOutput struct {
 
 // searchOutputFull --full 模式输出（完整元数据，供人类调试或特殊场景）。
 type searchOutputFull struct {
+	Warnings           map[string][]string      `json:"warnings,omitempty"`
 	Total              int                      `json:"total"`
 	SourceResults      map[string][]model.Paper `json:"sourceResults"`
 	FilteredNoAbstract int                      `json:"filteredNoAbstract,omitempty"`
@@ -160,15 +163,16 @@ func newSearchCmd(d *deps) *cobra.Command {
 
 检索等级（FR-SEARCH-12）：
   --mode tiab（默认）  题目+摘要+关键词（源支持时），误检率低
-  --mode full          全文检索，作高级选项
-  逐词项 AND 组合（不把整串当短语）；已写引号/布尔语法的检索词原样下发。
+  --mode full          扩展到各源可检索的字段，不下载或核对全文
+  各源分词与布尔语法不同。--record 可保存实际检索式、候选窗口及过滤计数。
   支持区分等级的源：pubmed、arxiv、openalex；其余源（semantic_scholar/crossref/doaj）
-  本身只检索题录，两档行为相同。
+  两档行为相同。检查 warnings 和 errors 了解降级或失败。
 
 时间范围（FR-SEARCH-13）：
   --years N（默认 3）  最近 N 年；0 表示不限
   --since YEAR         显式起始年份（优先于 --years）
   -y YEAR              精确单年过滤
+  默认近三年、每源五条仅供试词。综述或查找经典文献时请复核年份与截断范围。
 
 --full 输出完整元数据（含 doi/pmid/arxivId/url/venue/全部作者）与完整错误。
 
@@ -259,6 +263,7 @@ timeout）在 .env 设 LITKIT_PROXY_URL（如 http://127.0.0.1:7890）使全部�
 				if perr := printJSON(searchOutputFull{
 					Total:              res.Total,
 					SourceResults:      res.SourceResults,
+					Warnings:           res.Warnings,
 					FilteredNoAbstract: res.FilteredNoAbstract,
 					Errors:             res.Errors,
 					Papers:             res.Papers,
@@ -274,6 +279,7 @@ timeout）在 .env 设 LITKIT_PROXY_URL（如 http://127.0.0.1:7890）使全部�
 				if perr := printJSON(searchOutput{
 					Total:              res.Total,
 					SourceResults:      srcCounts,
+					Warnings:           res.Warnings,
 					FilteredNoAbstract: res.FilteredNoAbstract,
 					Errors:             shortErrors(res.Errors),
 					Papers:             model.SummarizePapers(res.Papers),
@@ -288,11 +294,11 @@ timeout）在 .env 设 LITKIT_PROXY_URL（如 http://127.0.0.1:7890）使全部�
 	}
 	cmd.Flags().StringP("sources", "s", "", "逗号分隔源列表（litkit sources 查看）")
 	cmd.Flags().IntP("max-results", "n", 0, "每源最大条数（0=源默认 5）")
-	cmd.Flags().String("mode", cfg.SearchMode, "检索等级：tiab（题目+摘要+关键词）| full（全文）")
+	cmd.Flags().String("mode", cfg.SearchMode, "检索等级：tiab（题目+摘要+关键词）| full（扩展检索字段）")
 	cmd.Flags().Int("years", cfg.RecentYears, "最近 N 年（0=不限）")
 	cmd.Flags().Int("since", 0, "显式起始年份（优先于 --years）")
 	cmd.Flags().IntP("year", "y", 0, "按著录年份精确过滤（优先于 --since 和 --years）")
-	cmd.Flags().String("record", "", "另存检索时间、条件、来源和结果为 JSON（不覆盖已有文件）")
+	cmd.Flags().String("record", "", "另存检索时间、版本、各源条件、窗口、过滤、失败和结果为 JSON（不覆盖已有文件）")
 	cmd.Flags().Bool("keep-no-abstract", false, "仅展示无摘要论文，不将这些条目入库")
 	cmd.Flags().Bool("allow-no-abstract", false, "保留并允许无摘要论文入库（--no-store 仍优先）")
 	cmd.MarkFlagsMutuallyExclusive("keep-no-abstract", "allow-no-abstract")
@@ -316,7 +322,7 @@ func computeSince(sinceFlag, years int) int {
 
 // validateSearchParams 校验 search 命令参数（无效返回 paramError，退出码 2）。
 func validateSearchParams(query string, maxResults, years, sinceFlag, year int, mode string) error {
-	if query == "" {
+	if strings.TrimSpace(query) == "" {
 		return &paramError{msg: "search: 检索词不能为空"}
 	}
 	if maxResults < 0 {
@@ -337,7 +343,7 @@ func validateSearchParams(query string, maxResults, years, sinceFlag, year int, 
 	return nil
 }
 
-// writeSearchRecord 只记录失败源名，避免将含 URL 或凭据的网络错误写入可分享的记录。
+// writeSearchRecord 记录实际检索条件、窗口与脱敏后的原因，排除原始错误和凭据。
 func writeSearchRecord(path, query string, opts core.SearchOptions, res *model.SearchResult) error {
 	var failed []string
 	for _, e := range res.Errors {
@@ -348,7 +354,9 @@ func writeSearchRecord(path, query string, opts core.SearchOptions, res *model.S
 		return err
 	}
 	err = json.NewEncoder(f).Encode(map[string]any{
-		"time": time.Now().UTC(), "query": query, "options": opts, "failedSources": failed, "total": res.Total, "filteredNoAbstract": res.FilteredNoAbstract, "papers": res.Papers,
+		"time": time.Now().UTC(), "version": buildinfo.Version, "query": query, "options": opts,
+		"sources": res.Sources, "failedSources": failed, "deduplicated": res.Deduplicated, "total": res.Total,
+		"filteredNoAbstract": res.FilteredNoAbstract, "filteredExcluded": res.FilteredExcluded, "papers": res.Papers,
 	})
 	if closeErr := f.Close(); err == nil {
 		err = closeErr

@@ -75,7 +75,7 @@ func RenderMarkdown(rep *Report, spec *ManuscriptSpec, meta ReportMeta) string {
 	for i, f := range rep.Files {
 		writeFileSection(&b, f, stats[i], spec, ruleByID)
 	}
-	writeRecency(&b, rep.Recency)
+	writeRecency(&b, rep.Recency, spec.Citation)
 	writeRetractions(&b, rep.Retractions)
 	writeCitationRefs(&b, rep.CitationRefs)
 	writeManualChecklist(&b, rep.ManualChecklist)
@@ -96,6 +96,18 @@ func writeReportHeader(b *strings.Builder, rep *Report, spec *ManuscriptSpec, me
 	writef(b, "| 结论 | %s |\n", verdictLabel(rep))
 	writef(b, "| 模式 | %s |\n", modeLabel(meta.Mode))
 	writef(b, "| 论文类型 / 语言 | %s / %s |\n", paperTypeLabel(meta.PaperType, spec), langLabel(meta.Lang))
+	if sc := rep.Scope; sc.Mode != "" {
+		writef(b, "| 规范 | %s |\n", mdCell(sc.Spec))
+		writef(b, "| 执行规则 | %s |\n", strings.Join(sc.Rules, "、"))
+		var skipped []string
+		for id, reason := range sc.Skipped {
+			skipped = append(skipped, id+" "+reason)
+		}
+		sort.Strings(skipped)
+		if len(skipped) > 0 {
+			writef(b, "| 未执行 | %s |\n", strings.Join(skipped, "、"))
+		}
+	}
 	writef(b, "| 文件数 | %d |\n", len(rep.Files))
 	writef(b, "| 违规 | %d 处（A 类 %d / S 类 %d），可自动修正 %d 处 |\n", total, aCount, sCount, fixable)
 	writef(b, "| 正文合计 | %d 字 |\n\n", totalWords)
@@ -233,14 +245,14 @@ func groupByCategory(vs []Violation, ruleByID map[string]Rule) []violationGroup 
 }
 
 // writeRecency 输出引用时效分档统计（仅报告，不是替换建议）。
-func writeRecency(b *strings.Builder, r *RecencySummary) {
+func writeRecency(b *strings.Builder, r *RecencySummary, citation CitationSpec) {
 	if r == nil || r.Total == 0 {
 		return
 	}
 	b.WriteString("## 引用时效\n\n")
 	writef(b, "- 已解析年份的被引文献：%d 篇\n", r.Total)
-	writef(b, "- 近 5 年：%d 篇（%.1f%%）\n", r.Within5, r.RecentRatio*percent)
-	writef(b, "- 超过 5 年：%d 篇；超过 10 年：%d 篇\n", r.Over5, r.Over10)
+	writef(b, "- 近 %d 年内有 %d 篇（%.1f%%）\n", citation.WarnAge(), r.Within5, r.RecentRatio*percent)
+	writef(b, "- 超过 %d 年有 %d 篇，其中超过 %d 年有 %d 篇\n", citation.WarnAge(), r.Over5, citation.MaxAge(), r.Over10)
 	if r.Note != "" {
 		writef(b, "- %s\n", r.Note)
 	}
@@ -333,7 +345,7 @@ func writeNextSteps(b *strings.Builder, rep *Report) {
 	}
 	switch rep.ExitHint {
 	case exitManualReview:
-		b.WriteString("- S 类提示需人工判断，不影响验证通过\n")
+		b.WriteString("- 复核本次待核事项，严格模式下需复核也会退出 1\n")
 	case exitPass:
 		if rep.FixHint == "" {
 			b.WriteString("- 无需处理\n")
@@ -446,11 +458,17 @@ func sectionWordsAt(src *Source, name string) (found bool, line, words int) {
 func verdictLabel(rep *Report) string {
 	switch rep.ExitHint {
 	case exitPass:
+		if rep.Scope.Partial {
+			return "**本次检查范围内通过**"
+		}
 		return "**通过**"
 	case exitFixAndRerun:
+		if rep.FixHint == "" {
+			return "**存在须修复的问题**"
+		}
 		return "**存在可自动修正的违规**"
 	case exitManualReview:
-		return "**需人工复核（S 类提示）**"
+		return "**需人工复核**"
 	default:
 		return rep.ExitHint
 	}

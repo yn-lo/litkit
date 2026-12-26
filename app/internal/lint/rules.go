@@ -61,14 +61,16 @@ const (
 	percent          = 100.0
 
 	// 高频规则 ID（goconst）
-	ruleR17         = "R1.7"
-	ruleR21         = "R2.1"
-	rulePlaceholder = "R5.1"
-	ruleDensity     = "R5.3"
-	ruleCiteExists  = "R5.6" // 引用存在性校验（[@citeKey] 须在本地库中）
-	ruleRetracted   = "R5.7" // 撤稿状态校验（联网查 Crossref updated-by，R5.7）
-	ruleCurrency    = "R5.8" // 引用时效（文献跨度过大）
-	ruleSelfCite    = "R5.9" // 自引比例上限
+	ruleR17          = "R1.7"
+	ruleR21          = "R2.1"
+	rulePlaceholder  = "R5.1"
+	ruleDensity      = "R5.3"
+	ruleCitePosition = "R6.1"
+	ruleEndnote      = "R10.3"
+	ruleCiteExists   = "R5.6" // 引用存在性校验（[@citeKey] 须在本地库中）
+	ruleRetracted    = "R5.7" // 撤稿状态校验（联网查 Crossref updated-by，R5.7）
+	ruleCurrency     = "R5.8" // 引用时效（文献跨度过大）
+	ruleSelfCite     = "R5.9" // 自引比例上限
 
 	// 行文质量微规则 ID（final 模式，借鉴 academic-paper writing_quality_check）
 	ruleR43  = "R4.3"  // 破折号滥用
@@ -149,7 +151,7 @@ type Rule struct {
 var (
 	parenNoteRe     = regexp.MustCompile(`（[^）]*）`)                                                                         // 术语括注
 	headingNumRe    = regexp.MustCompile(`^(\d+(?:\.\d+)*)`)                                                                // 标题编号
-	headingEndRe    = regexp.MustCompile(`[。，、；：！？.]$`)                                                                     // 标题末尾标点
+	headingEndRe    = regexp.MustCompile(`[。，、；：！？.,;:?!]+$`)                                                               // 标题末尾标点
 	boldRe          = regexp.MustCompile(`\*\*[^*]+\*\*`)                                                                   // 加粗
 	pValueRe        = regexp.MustCompile(`\b([Pp])\s*(=|<=|>=|<|>|≤|≥)\s*(0?\.\d+)`)                                        // P 值
 	halfWidthRe     = regexp.MustCompile(`[\x{4e00}-\x{9fff}][,.;:?!]`)                                                     // 中文后半角标点
@@ -429,6 +431,10 @@ func checkR12(src *Source, spec *ManuscriptSpec) []Violation {
 //   - 有编号：markdown # 数须与编号深度一致（# 1、## 1.1、### 1.1.1）
 //   - 有编号：编号递增、不跳号、层级挂接合法（编号栈）
 func checkR13(src *Source, spec *ManuscriptSpec) []Violation {
+	return checkHeadingOrder(src, spec, false)
+}
+
+func checkHeadingOrder(src *Source, spec *ManuscriptSpec, chapter bool) []Violation {
 	// book 采用中文编号体系（第一篇/第一章/一、/（一）），与论文点分编号不同，走独立分支
 	if spec.PaperType == PaperTypeBook {
 		return checkBookHeading(src, spec)
@@ -470,7 +476,7 @@ func checkR13(src *Source, spec *ManuscriptSpec) []Violation {
 			}
 			continue
 		}
-		if firstHeading {
+		if firstHeading && !chapter {
 			// 首个标题带编号 → 缺大标题
 			vs = append(vs, Violation{
 				RuleID: ruleIDHeadingOrder, Line: line,
@@ -488,7 +494,7 @@ func checkR13(src *Source, spec *ManuscriptSpec) []Violation {
 				Suggestion: "编号深度应与 # 数一致：# 1、## 1.1、### 1.1.1",
 			})
 		}
-		if firstNumbered {
+		if firstNumbered && !chapter {
 			if len(parts) > 1 {
 				vs = append(vs, Violation{
 					RuleID: ruleIDHeadingOrder, Line: line,
@@ -503,14 +509,14 @@ func checkR13(src *Source, spec *ManuscriptSpec) []Violation {
 					Suggestion: "顶层章节编号从 1 开始递增",
 				})
 			}
-			firstNumbered = false
-		} else if !validNextHeading(prev, parts) {
+		} else if !firstNumbered && !validNextHeading(prev, parts) {
 			vs = append(vs, Violation{
 				RuleID: ruleIDHeadingOrder, Line: line,
 				Problem:    fmt.Sprintf("标题编号 %s 顺序异常（上一编号 %s）", joinHeadingNum(parts), joinHeadingNum(prev)),
 				Suggestion: "编号须按层级递增排列：同级顺延、子级在父级下从 1 开始",
 			})
 		}
+		firstNumbered = false
 		prev = parts
 	}
 	if firstHeading {
@@ -1166,8 +1172,10 @@ func checkR34(src *Source, _ *ManuscriptSpec) []Violation {
 func checkR51(src *Source, spec *ManuscriptSpec) []Violation {
 	var vs []Violation
 	for i, ln := range src.Body {
-		for _, m := range citeRe.FindAllStringSubmatch(ln, -1) {
-			if textutil.MalformedCitation(m[1]) {
+		for _, m := range textutil.CitationCandidateRE.FindAllStringSubmatch(ln, -1) {
+			if !strings.HasSuffix(m[0], "]") {
+				vs = append(vs, Violation{RuleID: rulePlaceholder, Line: src.bodyIdx[i], Problem: "引用占位符未闭合 " + m[0], Suggestion: "在同一行补全 [@citeKey] 或将字面示例放入代码中"})
+			} else if textutil.MalformedCitation(m[1]) {
 				vs = append(vs, Violation{RuleID: rulePlaceholder, Line: src.bodyIdx[i], Problem: "引用占位符含空项 " + m[0], Suggestion: "补全引用标识符或删除空项"})
 			}
 		}
@@ -1204,9 +1212,19 @@ func checkR54(src *Source, _ *ManuscriptSpec) []Violation {
 
 // checkR61 引用位置：标点后紧跟 [@xxx] 违规（引用应在标点前）。
 func checkR61(src *Source, _ *ManuscriptSpec) []Violation {
-	return bodyRuleViolations(src, citePunctRe, "R6.1",
-		"标点后紧跟引用标记",
-		"引用标记应置于标点之前，如 ...发展[@Kxq]。")
+	var hits []Violation
+	for i, line := range src.Body {
+		if !citePunctRe.MatchString(line) {
+			continue
+		}
+		n := src.bodyIdx[i]
+		if ambiguousCitation(src.Lines, n-1) {
+			hits = append(hits, citationReview(n))
+		} else {
+			hits = append(hits, Violation{RuleID: ruleCitePosition, Line: n, Problem: "句点后紧跟引用标记", Suggestion: "引用标记应置于标点之前，如 ...发展[@Kxq]。", Fixable: true})
+		}
+	}
+	return hits
 }
 
 // checkR71 标题冒号：标题行含 ： 或 : 违规。
@@ -1221,7 +1239,7 @@ func checkR71(src *Source, spec *ManuscriptSpec) []Violation {
 		if spec != nil && spec.Lang == LangEN && isMainTitle(t) {
 			continue
 		}
-		if strings.Contains(t, "：") || strings.Contains(t, ":") {
+		if headingColonRe.MatchString(fixProtectedRE.ReplaceAllString(t, "")) {
 			vs = append(vs, Violation{
 				RuleID:     "R7.1",
 				Line:       src.bodyIdx[i],
@@ -1915,20 +1933,29 @@ func checkR103(src *Source, spec *ManuscriptSpec) []Violation {
 		}
 		if m != "" {
 			vs = append(vs, Violation{
-				RuleID:     "R10.3",
+				RuleID:     ruleEndnote,
 				Line:       src.bodyIdx[i],
 				Problem:    "endnote 模式正文出现内联引用 " + m,
 				Suggestion: "删除内联引用标记，文献统一列入文末参考文献节",
 			})
 		}
 	}
-	if !src.HasRefs {
-		vs = append(vs, Violation{
-			RuleID:     "R10.3",
-			Line:       1,
-			Problem:    "endnote 模式文末缺少参考文献节",
-			Suggestion: "在报告正文末尾添加参考文献标题与编号条目",
-		})
+	if !src.HasRefs || len(src.refLines) == 0 {
+		vs = append(vs, Violation{RuleID: ruleEndnote, Line: 1, Problem: "文末缺少已编号的参考文献", Suggestion: "在文末参考文献节列出从 1 开始的编号条目"})
+	}
+	seen := map[string]bool{}
+	for i, n := range src.refLines {
+		raw := strings.TrimSpace(src.Lines[n-1])
+		label := refEntry.FindString(raw)
+		number, _ := strconv.Atoi(strings.Trim(label, "[].、)"))
+		entry := strings.ToLower(strings.Join(strings.Fields(raw[len(label):]), " "))
+		if number != i+1 {
+			vs = append(vs, Violation{RuleID: ruleEndnote, Line: n, Problem: fmt.Sprintf("参考文献编号 %s 不连续", label), Suggestion: fmt.Sprintf("核对缺项和重复编号，本条应为 %d", i+1)})
+		}
+		if entry == "" || seen[entry] {
+			vs = append(vs, Violation{RuleID: ruleEndnote, Line: n, Problem: "文末参考文献为空或重复", Suggestion: "核对原文和稿外证据表，补全条目或去重后重新编号"})
+		}
+		seen[entry] = true
 	}
 	return vs
 }
@@ -2026,7 +2053,7 @@ func AllRules() []Rule {
 		{ID: "R1.2", Name: "标题长度", Category: CatHeading, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeChapter, Check: checkR12, Fix: fixR12},
 		{ID: ruleIDHeadingOrder, Name: "标题规范", Category: CatHeading, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeChapter, Check: checkR13},
 		{ID: "R1.4", Name: "正文禁止加粗", Category: CatStructure, Langs: []string{"zh"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR14, Fix: fixR14},
-		{ID: "R1.5", Name: "章节完整性", Category: CatStructure, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeChapter, Check: checkR15},
+		{ID: "R1.5", Name: "章节完整性", Category: CatStructure, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR15},
 		{ID: "R1.9", Name: "章节顺序", Category: CatStructure, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeChapter, Check: checkR19},
 		{ID: "R1.6", Name: "空章节", Category: CatStructure, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeChapter, Check: checkR16},
 		{ID: ruleR17, Name: "空/重复标题", Category: CatStructure, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeChapter, Check: checkR17},
@@ -2055,7 +2082,7 @@ func AllRules() []Rule {
 		{ID: ruleRetracted, Name: "撤稿状态", Category: CatCitation, Langs: []string{"zh", "en"}, Method: MethodA, From: ModeDraft},
 		{ID: ruleCurrency, Name: "引用时效", Category: CatCitation, Langs: []string{"zh", "en"}, Method: MethodS, From: ModeDraft},
 		{ID: ruleSelfCite, Name: "自引比例", Category: CatCitation, Langs: []string{"zh", "en"}, Method: MethodS, From: ModeDraft},
-		{ID: "R6.1", Name: "引用位置", Category: CatCitation, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR61, Fix: fixR61},
+		{ID: ruleCitePosition, Name: "引用位置", Category: CatCitation, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR61, Fix: fixR61},
 		{ID: "R7.1", Name: "标题冒号", Category: CatHeading, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeChapter, Check: checkR71, Fix: fixR71},
 		{ID: "R7.2", Name: "自我夸大", Category: CatBoastWords, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR72},
 		{ID: "R7.3", Name: "自定义禁用字词", Category: CatStyle, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR73},
@@ -2064,7 +2091,7 @@ func AllRules() []Rule {
 		{ID: "R8.3", Name: "段长", Category: CatWordCounts, Langs: []string{"zh", "en"}, Types: nil, Method: MethodS, From: ModeFinal, Check: checkR83},
 		{ID: "R9.1", Name: "用户标记", Category: CatTodo, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeChapter, Check: checkR91},
 		{ID: "R10.2", Name: "章节字数区间", Category: CatWordCounts, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeChapter, Check: checkR102},
-		{ID: "R10.3", Name: "引用模式", Category: CatCitation, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR103},
+		{ID: ruleEndnote, Name: "引用模式", Category: CatCitation, Langs: []string{"zh", "en"}, Types: nil, Method: MethodA, From: ModeDraft, Check: checkR103},
 		{ID: "R10.4", Name: "占位符提示", Category: CatStructure, Langs: []string{"zh", "en"}, Types: nil, Method: MethodS, From: ModeChapter, Check: checkR104},
 	}
 	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })

@@ -74,7 +74,7 @@ const pubmedEFetchSample = `<?xml version="1.0"?>
 </PubmedArticleSet>`
 
 func TestParsePubmedESearch(t *testing.T) {
-	ids, err := parsePubmedESearch([]byte(pubmedESearchSample))
+	ids, err := parsePubmedESearch([]byte(pubmedESearchSample), nil)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestParsePubmedESearch(t *testing.T) {
 
 func TestParsePubmedESearch_empty(t *testing.T) {
 	ids, err := parsePubmedESearch([]byte(`<?xml version="1.0"?>
-<eSearchResult><IdList></IdList></eSearchResult>`))
+<eSearchResult><IdList></IdList></eSearchResult>`), nil)
 	if err != nil {
 		t.Fatalf("空 IdList 不应报错： %v", err)
 	}

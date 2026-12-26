@@ -33,9 +33,9 @@ litkit lib get <citeKey>
 litkit lib search "<关键词>"
 ```
 
-默认检索近 3 年，`--since 2015` 扩大范围，`-y 2024` 限定著录年份，`--years 0` 不限年份。来源部分失败时检查 `errors`，退出 3 仍可能有有效结果。`--no-store` 不分配句柄。题名反查没有唯一完整匹配时返回 null，可改用 DOI、PMID 或 arXiv ID。
+默认检索近 3 年，`--since 2015` 扩大范围，`-y 2024` 限定著录年份，`--years 0` 不限年份。检查 `warnings` 和 `errors`。退出 3 时部分源失败，仍可能有有效结果。`--record` 保存各源检索式、窗口、过滤和结果。`--no-store` 不分配句柄。题名反查没有唯一完整匹配时返回 null，可改用 DOI、PMID 或 arXiv ID。
 
-默认仅收录带摘要文献。核对 DOI、PMID 和 arXiv ID。手动导入如需用 AI 摘要或更短作者列表覆盖，可显式加 `--replace-metadata`。`--keep-no-abstract` 只展示，`--allow-no-abstract` 显式允许缺摘要入库。核对全文时可运行 `litkit fetch <citeKey>`，Unpaywall 需要配置联系邮箱，备用镜像默认关闭。检索选项及来源限制见 [文献检索](references/literature-search.md)。
+默认仅收录带摘要文献。核对 DOI、PMID 和 arXiv ID。手动导入如需用人工概述、AI 摘要或更短作者列表覆盖，可显式加 `--replace-metadata`。`--keep-no-abstract` 只展示，`--allow-no-abstract` 显式允许缺摘要入库。核对全文时可运行 `litkit fetch <citeKey>`，Unpaywall 需要配置联系邮箱，备用镜像默认关闭。检索选项及来源限制见 [文献检索](references/literature-search.md)。
 
 ## 撰写与核验
 
@@ -49,10 +49,10 @@ litkit verify manuscript/*.md --aggregate --mode final --strict
 ```
 
 - `--rule` 只检查指定规则，`--skip` 临时跳过。`rule_levels` 设为 error、warning、off，旧版 `skip_rules` 仍有效。`warning` 需要复核，`--strict` 仅完全通过时退出 0。
-- 同稿多章按文件顺序使用 `--aggregate`，多篇独立稿件省略此项。R5.6 同步本地引用索引，表格中的引用也要入库。
-- 阅读 `violations` 与 `exitHint`。可修项按需执行 `litkit fix draft.md --rule R3.1,R3.2`，先用 `--dry-run` 预览，再按需加 `--backup` 备份，修后复验。报告默认写入 `outputs/verify-report.md`，`--md` 可改路径，不能覆盖输入文稿。`--no-md` 关闭报告。
+- 同稿多章按文件顺序使用 `--aggregate`。核对 `scope.spec`、`scope.rules` 和 `scope.skipped`，零规则执行需人工复核。R5.6 同步本地引用索引，含表格引用。
+- 阅读 `violations` 与 `exitHint`。可修项按需执行 `litkit fix draft.md --rule R3.1,R3.2`，先用 `--dry-run` 对照逐行修改，核对 `review` 中的引用归属。确认后加 `--backup` 写回，修后复验。报告默认写入 `outputs/verify-report.md`，`--md` 可改路径，不能覆盖输入文稿。`--no-md` 关闭报告。
 - `pendingIdentifiers` 表示尚未反查的引用。核对后换成库内句柄。撤稿检查跳过或结果未知时人工核验。
-- 仅在用户需要且已配置模型时加 `--report citation-refs`。会向启用的模型发送引用句和摘要。无摘要或 AI 生成摘要不参与评分，分数不能代替[逐句核查](../citation-audit/SKILL.md)。
+- 仅在用户需要且已配置模型时加 `--report citation-refs`。会向启用的模型发送引用句和摘要。低分或模型分歧大时按文件、行号核对论断。无摘要或 AI 生成摘要不参与评分，分数不能代替[逐句核查](../citation-audit/SKILL.md)。
 
 ## 按需生成与还原
 
@@ -63,6 +63,6 @@ litkit export --keys Kxq,Abc -f text
 litkit restore <formatted.md>
 ```
 
-示例句柄须替换为真实库记录。按键导出可加 `--strict` 防止漏项。跨项目使用 `--full` 元数据。需要逐处引用信息时加 `--clusters`，已有文末列表用 `--keep-references` 保留并人工核对编号。`--preview` 会额外生成校对稿。正式稿默认输出 Markdown、BibTeX、RIS 和还原映射，Word 需要 Pandoc，检查返回的 `files` 确认产物。`--strict` 遇未解析引用不生成成稿。
+示例句柄须替换为真实库记录。按键导出加 `--strict` 防止漏项。跨项目使用 `--full` 元数据，先核对同键冲突。BibTeX 和 RIS 仅写原摘要，省略的概述和来源不明摘要见 `omittedAbstracts`。需要逐处引用信息时加 `--clusters`，已有文末列表用 `--keep-references` 保留并人工核对编号。`--preview` 会额外生成校对稿。正式稿默认输出 Markdown、BibTeX、RIS 和还原映射，Word 需要 Pandoc，检查返回的 `files` 确认产物。`--strict` 遇损坏或未解析的引用时不写成稿，按 `unresolvedDetails` 的行列修正。核对 `warnings` 中提示的题名匹配或已有文献表。
 
 手稿与文本导出先用显式 `-s`，再用项目 `citation.style`。内置 gb7714-2025、apa、ieee，可用 `litkit styles export apa` 导出自定义 CSL。还原依赖同批映射及未改动的成稿，保留原始草稿和映射。

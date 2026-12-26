@@ -58,6 +58,9 @@ const envTemplate = "# litkit 工作目录配置（由 litkit init 生成，FR-C
 	"# LITKIT_SEMANTIC_SCHOLAR_API_KEY=\n" +
 	"# 可选：PubMed API key（无 key 3 req/s；有 key 10 req/s）\n" +
 	"# LITKIT_PUBMED_API_KEY=\n" +
+	"# LITKIT_OPENALEX_API_KEY=\n" +
+	"# 可选公开联系邮箱，供 PubMed、Crossref 和 OpenAlex 使用\n" +
+	"# LITKIT_CONTACT_EMAIL=\n" +
 	"# 二期源激活（IEEE/ACM，本期不实现）\n" +
 	"# LITKIT_IEEE_API_KEY=\n" +
 	"# LITKIT_ACM_API_KEY=\n" +

@@ -28,7 +28,8 @@ import (
 
 // MetadataFetcher 按标识符反查论文元数据。
 type MetadataFetcher struct {
-	client *httpclient.Client
+	client   *httpclient.Client
+	Registry *Registry // CLI 反查与检索共用凭据和限速器
 
 	CrossrefBase string // 测试可覆盖
 	EutilsBase   string
@@ -46,9 +47,6 @@ func NewMetadataFetcher(client *httpclient.Client) *MetadataFetcher {
 		OpenAlexBase: "https://api.openalex.org",
 	}
 }
-
-// metadataUserAgent 元数据反查 User-Agent（Crossref polite pool 要求带联系方式）。
-const metadataUserAgent = "litkit/0.1 (https://github.com/litkit/litkit)"
 
 // Fetch 按 idType（doi|pmid|arxiv|title）与 identifier 反查论文。
 //
@@ -85,8 +83,19 @@ func (f *MetadataFetcher) get(ctx context.Context, idType, u string) ([]byte, er
 	if err != nil {
 		return nil, fmt.Errorf("metadata %s: %w", idType, err)
 	}
-	req.Header.Set("User-Agent", metadataUserAgent)
-	resp, err := f.client.Do(ctx, req)
+	req.Header.Set("User-Agent", defaultUserAgent)
+	send := f.client.Do
+	if f.Registry != nil {
+		src, _ := f.Registry.Get(idType)
+		adapter, ok := src.(interface {
+			Do(context.Context, *http.Request) (*http.Response, error)
+		})
+		if !ok {
+			return nil, fmt.Errorf("metadata: 缺少 %s 适配器", idType)
+		}
+		send = adapter.Do
+	}
+	resp, err := send(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("metadata %s: %w", idType, err)
 	}
@@ -106,7 +115,7 @@ func (f *MetadataFetcher) get(ctx context.Context, idType, u string) ([]byte, er
 
 func (f *MetadataFetcher) fetchDOI(ctx context.Context, doi string) (*model.Paper, error) {
 	u := f.CrossrefBase + "/works/" + url.PathEscape(doi)
-	data, err := f.get(ctx, "doi", u)
+	data, err := f.get(ctx, "crossref", u)
 	if err != nil || data == nil {
 		return nil, err
 	}
@@ -128,11 +137,11 @@ func (f *MetadataFetcher) fillAbstract(ctx context.Context, p *model.Paper) {
 	if p == nil || p.HasAbstract() || p.DOI == "" || f.OpenAlexBase == "" {
 		return
 	}
-	data, err := f.get(ctx, "doi", f.OpenAlexBase+"/works/https://doi.org/"+p.DOI)
+	data, err := f.get(ctx, "openalex", f.OpenAlexBase+"/works/https://doi.org/"+url.PathEscape(p.DOI))
 	if err != nil || data == nil {
 		return
 	}
-	if ap, aerr := ParseOpenAlexWork(data); aerr == nil && strings.EqualFold(ap.DOI, p.DOI) && ap.HasAbstract() {
+	if ap, aerr := ParseOpenAlexWork(data); aerr == nil && strings.EqualFold(ap.DOI, p.DOI) && ap.HasAbstract() && ap.DocType != "" && p.DocType != "" && !p.VersionConflict(ap) {
 		p.Abstract = ap.Abstract
 		p.AbstractSource = "openalex"
 	}
@@ -160,7 +169,7 @@ var retractionTypes = map[string]bool{
 // 未命中（404）及无法确认身份时返回错误，由调用方计入 unknown。
 func (f *MetadataFetcher) CheckRetraction(ctx context.Context, doi string) (RetractionInfo, error) {
 	u := f.CrossrefBase + "/works/" + url.PathEscape(doi)
-	data, err := f.get(ctx, "doi", u)
+	data, err := f.get(ctx, "crossref", u)
 	if err != nil {
 		return RetractionInfo{}, err
 	}
@@ -193,11 +202,11 @@ func (f *MetadataFetcher) fetchTitle(ctx context.Context, title string) (*model.
 	q.Set("query.bibliographic", title)
 	q.Set("rows", "5")
 	u := f.CrossrefBase + "/works?" + q.Encode()
-	data, err := f.get(ctx, "title", u)
+	data, err := f.get(ctx, "crossref", u)
 	if err != nil || data == nil {
 		return nil, err
 	}
-	papers, err := parseCrossrefSearch(data)
+	papers, err := parseCrossrefSearch(data, nil)
 	if err != nil {
 		return nil, fmt.Errorf("metadata title: 解析 CrossRef 检索响应: %w", err)
 	}
@@ -225,12 +234,12 @@ func uniqueTitle(papers []model.Paper, title string) *model.Paper {
 // 会让反查入库的文献永远无摘要（默认不能入库，也无法参与引用评分）。
 func (f *MetadataFetcher) fetchPMID(ctx context.Context, pmid string) (*model.Paper, error) {
 	q := url.Values{}
-	q.Set("db", "pubmed")
+	q.Set("db", sourcePubmed)
 	q.Set("id", pmid)
 	q.Set("rettype", "abstract")
 	q.Set("retmode", "xml")
 	u := f.EutilsBase + "/entrez/eutils/efetch.fcgi?" + q.Encode()
-	data, err := f.get(ctx, "pmid", u)
+	data, err := f.get(ctx, sourcePubmed, u)
 	if err != nil || data == nil {
 		return nil, err
 	}
@@ -259,7 +268,8 @@ func (f *MetadataFetcher) fetchArxiv(ctx context.Context, id string) (*model.Pap
 		return nil, fmt.Errorf("metadata arxiv: %w", err)
 	}
 	for i := range papers {
-		if papers[i].ArXivID == ExtractArxivID(id) {
+		requested := arxivIDWithVersion(id)
+		if papers[i].ArXivID == ExtractArxivID(id) && (requested == papers[i].ArXivID || requested == arxivIDWithVersion(papers[i].URL)) {
 			return &papers[i], nil
 		}
 	}

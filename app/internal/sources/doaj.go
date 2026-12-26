@@ -35,6 +35,8 @@ func NewDoajSource(httpClient *httpclient.Client, limiter *ratelimit.Limiter) *D
 
 // doajResponse DOAJ 检索响应结构。
 type doajResponse struct {
+	apiStatus
+	Total   *int       `json:"total"`
 	Results []doajItem `json:"results"`
 }
 
@@ -74,20 +76,21 @@ type doajJournal struct {
 
 // Search 调用 DOAJ 检索并解析 JSON。
 func (d *DoajSource) Search(ctx context.Context, query string, opts SearchOptions) ([]model.Paper, error) {
-	return d.search(ctx, "doaj", defaultUserAgent,
+	return d.search(ctx, opts,
 		func() (string, error) { return d.buildURL(query, opts), nil }, parseDoajJSON)
 }
 
 func (d *DoajSource) buildURL(query string, opts SearchOptions) string {
-	q := url.PathEscape(query)
+	q := query
 	if opts.Year != 0 {
-		q += url.PathEscape(fmt.Sprintf(" AND bibjson.year:%d", opts.Year))
+		q += fmt.Sprintf(" AND bibjson.year:%d", opts.Year)
 	} else if opts.Since != 0 {
 		// 年份字段为 bibjson.year；开区间 `[N TO *]` 会被 DOAJ 拒绝（HTTP 400），用 >= 表达
-		q += url.PathEscape(fmt.Sprintf(" AND bibjson.year:>=%d", opts.Since))
+		q += fmt.Sprintf(" AND bibjson.year:>=%d", opts.Since)
 	}
-	return fmt.Sprintf("%s/search/articles/%s?pageSize=%d",
-		d.BaseURL, q, ensureMax(opts.MaxResults, defaultMaxResults))
+	n := ensureMax(opts.MaxResults, defaultMaxResults)
+	opts.recordQuery("native", url.Values{"query": {q}, "pageSize": {strconv.Itoa(n)}})
+	return fmt.Sprintf("%s/search/articles/%s?pageSize=%d", d.BaseURL, url.PathEscape(q), n)
 }
 
 // firstNonEmpty 返回第一个去空白后非空的字符串。
@@ -129,10 +132,16 @@ func doajYear(v any) int {
 }
 
 // parseDoajJSON 解析 DOAJ JSON 为 []Paper。
-func parseDoajJSON(data []byte) ([]model.Paper, error) {
+func parseDoajJSON(data []byte, record *model.SourceRecord) ([]model.Paper, error) {
 	var r doajResponse
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, err
+	}
+	if err := r.validate(r.Results == nil); err != nil {
+		return nil, err
+	}
+	if record != nil {
+		record.UpstreamTotal = r.Total
 	}
 	papers := make([]model.Paper, 0, len(r.Results))
 	for _, it := range r.Results {

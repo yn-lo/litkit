@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -37,7 +36,9 @@ func NewCrossrefSource(httpClient *httpclient.Client, limiter *ratelimit.Limiter
 
 // crossrefSearchResponse Crossref /works 检索响应。
 type crossrefSearchResponse struct {
+	apiStatus
 	Message struct {
+		Total *int           `json:"total-results"`
 		Items []crossrefWork `json:"items"`
 	} `json:"message"`
 }
@@ -50,6 +51,7 @@ type crossrefWork struct {
 	ContainerTitle []string           `json:"container-title"`
 	DOI            string             `json:"DOI"`
 	Type           string             `json:"type"`
+	Subtype        string             `json:"subtype"`
 	Volume         string             `json:"volume"`
 	Issue          string             `json:"issue"`
 	Page           string             `json:"page"`
@@ -72,6 +74,7 @@ type CrossrefUpdate struct {
 }
 
 type crossrefWorkAuth struct {
+	Name   string `json:"name"`
 	Given  string `json:"given"`
 	Family string `json:"family"`
 }
@@ -82,7 +85,7 @@ type crossrefWorkDate struct {
 
 // Search 调用 Crossref /works 检索并解析 JSON。
 func (c *CrossrefSource) Search(ctx context.Context, query string, opts SearchOptions) ([]model.Paper, error) {
-	return c.search(ctx, "crossref", mailUserAgent,
+	return c.search(ctx, opts,
 		func() (string, error) { return c.buildURL(query, opts) }, parseCrossrefSearch)
 }
 
@@ -103,6 +106,7 @@ func (c *CrossrefSource) buildURL(query string, opts SearchOptions) (string, err
 	if len(filters) > 0 {
 		q.Set("filter", strings.Join(filters, ","))
 	}
+	opts.recordQuery("native", q)
 	return c.BaseURL + "?" + q.Encode(), nil
 }
 
@@ -117,10 +121,16 @@ func crossrefYearFilter(from, until int) string {
 }
 
 // parseCrossrefSearch 解析 /works 检索 JSON 为 []Paper。
-func parseCrossrefSearch(data []byte) ([]model.Paper, error) {
+func parseCrossrefSearch(data []byte, record *model.SourceRecord) ([]model.Paper, error) {
 	var r crossrefSearchResponse
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, err
+	}
+	if err := r.validate(r.Message.Items == nil); err != nil {
+		return nil, err
+	}
+	if record != nil {
+		record.UpstreamTotal = r.Message.Total
 	}
 	papers := make([]model.Paper, 0, len(r.Message.Items))
 	for _, w := range r.Message.Items {
@@ -133,8 +143,8 @@ func parseCrossrefSearch(data []byte) ([]model.Paper, error) {
 // 保证 DocType 规范化、DOI URL 回退等口径一致）。
 func crossrefWorkToPaper(w crossrefWork) model.Paper {
 	p := model.Paper{
-		Title:    firstString(w.Title),
-		Abstract: stripJATSTags(w.Abstract),
+		Title:    stripInlineXML(firstString(w.Title)),
+		Abstract: stripInlineXML(w.Abstract),
 		Venue:    firstString(w.ContainerTitle),
 		DOI:      w.DOI,
 		DocType:  strings.ToLower(strings.TrimSpace(w.Type)),
@@ -144,7 +154,11 @@ func crossrefWorkToPaper(w crossrefWork) model.Paper {
 		URL:      w.URL,
 		Source:   "crossref",
 	}
+	if strings.EqualFold(w.Subtype, model.DocTypePreprint) {
+		p.DocType = model.DocTypePreprint
+	}
 	for _, rel := range w.Relation.PreprintOf {
+		rel.ID = model.NormalizeDOI(rel.ID)
 		if strings.EqualFold(rel.Type, "doi") && strings.HasPrefix(rel.ID, "10.") && strings.Contains(rel.ID, "/") {
 			p.PublishedDOI = strings.ToLower(strings.TrimSpace(rel.ID))
 			p.DocType = model.DocTypePreprint
@@ -156,6 +170,9 @@ func crossrefWorkToPaper(w crossrefWork) model.Paper {
 	}
 	for _, a := range w.Author {
 		if a.Given == "" && a.Family == "" {
+			if group := strings.TrimSpace(a.Name); group != "" {
+				p.Authors = append(p.Authors, model.Author{Family: group})
+			}
 			continue
 		}
 		p.Authors = append(p.Authors, model.Author{Given: a.Given, Family: a.Family})
@@ -171,9 +188,13 @@ func crossrefWorkToPaper(w crossrefWork) model.Paper {
 // 供 core 的标识符反查复用，避免服务层重复实现平台解析。
 func ParseCrossrefWork(data []byte) (model.Paper, []CrossrefUpdate, error) {
 	var r struct {
+		apiStatus
 		Message crossrefWork `json:"message"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
+		return model.Paper{}, nil, err
+	}
+	if err := r.validate(false); err != nil {
 		return model.Paper{}, nil, err
 	}
 	return crossrefWorkToPaper(r.Message), r.Message.UpdatedBy, nil
@@ -187,14 +208,6 @@ func firstString(ss []string) string {
 	}
 	return ""
 }
-
-// stripJATSTags 去除摘要中的 JATS/HTML 标签（如 <jats:p>、<italic>）。
-func stripJATSTags(s string) string {
-	s = strings.TrimSpace(xmlTagReJATS.ReplaceAllString(s, ""))
-	return collapseSpace(s)
-}
-
-var xmlTagReJATS = regexp.MustCompile(`<[^>]+>`)
 
 // collapseSpace 将连续空白（含换行）折叠为单个空格；CJK 无空白，字号不受影响。
 func collapseSpace(s string) string {

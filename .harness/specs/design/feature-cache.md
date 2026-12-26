@@ -19,11 +19,11 @@ owner: litkit-core
 - 检索结果自动 upsert 入库（FR-LIB-01）：去重后带摘要论文入库，重复检索核对身份后更新
 - dedup_key 用于存储唯一约束。是否同一文献及版本由 FR-SEARCH-02 决定，不能仅按题名或内部 ID 归并。
 - 库文件 `WORK_DIR/.litkit/litkit.db`（FR-LIB-03）：随工作目录迁移，无 TTL
-- 项目内 cite_key（FR-LIB-06）为 3 至 5 位英文字母，大小写不敏感，跨库需核对完整元数据。
+- 项目内 cite_key（FR-LIB-06）为 3 至 5 位英文字母，大小写不敏感，删除时登记停用。跨库需核对完整元数据。
 - 引用标记 paper_refs 保存规范键、引用句、句子指纹和手稿路径，同句同引幂等。行号由核验时的文稿位置计算。
 - 引用评分缓存 citation_scores（FR-LINT-08）：多模型对 (cite_key, sentence_hash) 的评分结果，主键 `(cite_key, sentence_hash, model_id, prompt_version)` 自然失效（改句子 → hash 变 → 自动不命中；改 prompt → version 升 → 旧分不命中），不做 TTL
 - 增删查接口（FR-LIB-02）：`litkit lib list | search | rm | stats | path`
-- 本地 keyword 检索（FR-LIB-04）：当前以 LIKE 检索标题、摘要及作者姓名，转义通配符。按实测需求评估 FTS5
+- 本地 keyword 检索（FR-LIB-04）：支持 DOI、PMID、arXiv ID 精确查找，以 LIKE 检索标题、摘要及作者姓名，转义通配符。按实测需求评估 FTS5
 
 ### 不包含
 - 文献管理数据库（Zotero/Mendeley 替代品）

@@ -42,7 +42,7 @@ const crossrefSample = `{
 }`
 
 func TestParseCrossrefSearch(t *testing.T) {
-	papers, err := parseCrossrefSearch([]byte(crossrefSample))
+	papers, err := parseCrossrefSearch([]byte(crossrefSample), nil)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestParseCrossrefSearch(t *testing.T) {
 }
 
 func TestParseCrossrefSearch_invalidJSON(t *testing.T) {
-	if _, err := parseCrossrefSearch([]byte("not json")); err == nil {
+	if _, err := parseCrossrefSearch([]byte("not json"), nil); err == nil {
 		t.Fatal("非法 JSON 应报错")
 	}
 }
@@ -112,8 +112,8 @@ func TestCrossrefSource_Search_endToEnd(t *testing.T) {
 		if got := r.URL.Query().Get("filter"); got != "from-pub-date:2020-01-01,until-pub-date:2020-12-31" {
 			t.Errorf("Year 应转 filter，got %q", got)
 		}
-		if ua := r.Header.Get("User-Agent"); !strings.Contains(ua, "mailto:") {
-			t.Errorf("Crossref polite pool 需要 mailto UA，got %q", ua)
+		if ua := r.Header.Get("User-Agent"); strings.Contains(ua, "mailto:") {
+			t.Errorf("未配置邮箱时不得伪造 mailto UA，got %q", ua)
 		}
 		_, _ = w.Write([]byte(crossrefSample))
 	}))

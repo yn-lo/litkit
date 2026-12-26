@@ -141,6 +141,7 @@ func checkCitationHealth(srcs []*Source, store *storage.Store, spec *ManuscriptS
 			for _, m := range citeRe.FindAllString(ln, -1) {
 				inner := strings.TrimSuffix(strings.TrimPrefix(m, "[@"), "]")
 				for _, k := range textutil.CiteKeys(inner) {
+					k = strings.ToLower(k)
 					if _, ok := origin[k]; !ok {
 						origin[k] = citeOrigin{file: fi, line: src.bodyIdx[i]}
 					}
@@ -177,11 +178,11 @@ func checkCitationHealth(srcs []*Source, store *storage.Store, spec *ManuscriptS
 			RuleID:     ruleCurrency,
 			Line:       rs.firstAging.line,
 			Problem:    fmt.Sprintf("%d 篇被引文献距今超过 %d 年（近 %d 年文献占比 %.0f%%）", summary.Over5, warnAge, warnAge, summary.RecentRatio*percent),
-			Suggestion: fmt.Sprintf("补充近 %d 年内的权威文献，提升文献时效占比", warnAge),
+			Suggestion: fmt.Sprintf("核对近 %d 年内有无相关新证据，经典文献按需保留", warnAge),
 		}})
 	}
-	if spec.Citation.HasSelfCite() && len(origin) > 0 {
-		ratio := float64(rs.selfHits) / float64(len(origin))
+	if spec.Citation.HasSelfCite() && rs.identified > 0 {
+		ratio := float64(rs.selfHits) / float64(rs.identified)
 		if ratio > spec.Citation.SelfCiteRatio() {
 			loc := rs.selfFirst
 			if loc.line == 0 {
@@ -190,8 +191,8 @@ func checkCitationHealth(srcs []*Source, store *storage.Store, spec *ManuscriptS
 			out = append(out, healthViolation{loc.file, Violation{
 				RuleID:     ruleSelfCite,
 				Line:       loc.line,
-				Problem:    fmt.Sprintf("自引比例 %.0f%%（%d/%d 篇）超过上限 %.0f%%", ratio*percent, rs.selfHits, len(origin), spec.Citation.SelfCiteRatio()*percent),
-				Suggestion: "减少自身文献引用，补充独立来源",
+				Problem:    fmt.Sprintf("按完整姓名匹配的疑似自引比例 %.0f%%（%d/%d 篇）超过阈值 %.0f%%", ratio*percent, rs.selfHits, rs.identified, spec.Citation.SelfCiteRatio()*percent),
+				Suggestion: "核对作者身份及引用必要性，同名不一定是同一人",
 			}})
 		}
 	}
@@ -204,6 +205,7 @@ type recencyScore struct {
 	within     int               // 距今 ≤ warnAge
 	aging      int               // 距今 (warnAge, maxAge]
 	stale      int               // 距今 > maxAge
+	identified int               // 查到的不同文献数
 	selfHits   int               // 自引命中（R5.9）
 	selfFirst  citeOrigin        // 首篇自引出现位置（违规落点）
 	hasAging   bool              // 是否存在 5-10y 档文献
@@ -213,6 +215,7 @@ type recencyScore struct {
 // add 对单篇被引文献做 R5.8 时效分档 + R5.9 自引计数。
 // 无年份（Year<=0）只参与自引计数，不参与分档。
 func (r *recencyScore) add(p *model.Paper, k string, o citeOrigin, spec *CitationSpec, baselineYear, warnAge, maxAge int) {
+	r.identified++
 	switch {
 	case p.Year <= 0:
 		// 无年份，跳过时效分档
@@ -222,7 +225,7 @@ func (r *recencyScore) add(p *model.Paper, k string, o citeOrigin, spec *Citatio
 			RuleID:     ruleCurrency,
 			Line:       o.line,
 			Problem:    fmt.Sprintf("引用的文献 %s（%d 年）距今已超过 %d 年", k, p.Year, maxAge),
-			Suggestion: "核查是否有更新的权威文献可替换",
+			Suggestion: "核查是否有更新证据影响结论，经典文献按需保留",
 		}})
 	case p.Year < baselineYear-warnAge:
 		r.aging++
@@ -241,11 +244,16 @@ func (r *recencyScore) add(p *model.Paper, k string, o citeOrigin, spec *Citatio
 	}
 }
 
-// isSelfCited 判断论文是否含指定作者（作者本人署名匹配任意 Family）。
+// 仅比对完整姓名，缺少姓或名时不能凭同姓断定自引。
 func isSelfCited(p *model.Paper, ownAuthors []string) bool {
 	for _, a := range p.Authors {
+		family, given := strings.TrimSpace(a.Family), strings.TrimSpace(a.Given)
+		if family == "" || given == "" {
+			continue
+		}
 		for _, own := range ownAuthors {
-			if strings.TrimSpace(a.Family) != "" && strings.EqualFold(a.Family, own) {
+			name := strings.Join(strings.Fields(strings.ReplaceAll(own, ",", " ")), " ")
+			if strings.EqualFold(name, family+" "+given) || strings.EqualFold(name, given+" "+family) || hanRe.MatchString(family) && name == family+given {
 				return true
 			}
 		}

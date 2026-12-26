@@ -18,6 +18,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,9 +26,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"litkit/internal/csl"
 	"litkit/internal/model"
+	"litkit/internal/storage"
 	"litkit/internal/util/textutil"
 )
 
@@ -83,19 +86,32 @@ const RestoreMapVersion = 1
 
 // ResolvedItem 一个占位符的解析结果。
 type ResolvedItem struct {
-	Start, End int
-	Token      string // 占位符内的 token
-	Raw        string // 原始 [@token] 文本
-	PaperIndex int    // Papers 下标；-1 表示未解析
+	Start, End   int
+	Line, Column int // 原始行列，按字符从 1 起算
+	Reason       string
+	Token        string // 占位符内的 token
+	Raw          string // 原始 [@token] 文本
+	PaperIndex   int    // Papers 下标；-1 表示未解析
+}
+
+// UnresolvedCitation 逐处描述无法渲染的占位符，位置指向原稿中的左方括号。
+type UnresolvedCitation struct {
+	Token  string `json:"token"`
+	Line   int    `json:"line"`
+	Column int    `json:"column"`
+	Reason string `json:"reason"`
 }
 
 // ResolvedManuscript 解析完成、尚未渲染的手稿。
 type ResolvedManuscript struct {
-	HadBOM     bool
-	Source     string // 未改写的正文
-	Items      []ResolvedItem
-	Papers     []model.Paper
-	Unresolved []string
+	HasRefs           bool
+	TitleMatched      bool
+	UnresolvedDetails []UnresolvedCitation
+	HadBOM            bool
+	Source            string // 未改写的正文
+	Items             []ResolvedItem
+	Papers            []model.Paper
+	Unresolved        []string
 }
 
 // ResolveManuscript 解析手稿中的占位符并建立引用表，不产生任何渲染结果。
@@ -108,85 +124,91 @@ func ResolveManuscript(ctx context.Context, store PaperStore, fetcher Fetcher, s
 
 // ResolveWithOptions 仅在明确允许时将无摘要的反查结果入库。
 func ResolveWithOptions(ctx context.Context, store PaperStore, fetcher Fetcher, src string, allowNoAbstract bool) (*ResolvedManuscript, error) {
-	hadBOM := strings.HasPrefix(src, "\uFEFF")
-	src = strings.TrimPrefix(src, "\uFEFF")
-	matches := textutil.CitationRE.FindAllStringSubmatchIndex(src, -1)
-	protected := markdownCodeRanges(src)
-	items := make([]ResolvedItem, 0, len(matches))
-	for _, m := range matches {
-		if insideCodeRange(protected, m[0], m[1]) {
-			continue
-		}
-		inner := src[m[2]:m[3]]
-		if textutil.MalformedCitation(inner) {
-			raw := src[m[0]:m[1]]
-			items = append(items, ResolvedItem{Start: m[0], End: m[1], Token: raw, Raw: raw, PaperIndex: -1})
-			continue
-		}
-		tokens := textutil.CitationTokens(inner)
-		start := m[0]
-		for _, token := range tokens {
-			raw := src[m[0]:m[1]]
-			if len(tokens) > 1 {
-				raw = "[@" + token + "]"
-			}
-			// 仅首项消费原始占位符，其余成员在同一末尾位置插入。部分未解析时也能精确还原。
-			items = append(items, ResolvedItem{Start: start, End: m[1], Token: token, Raw: raw})
-			start = m[1]
-		}
-	}
-	res := &ResolvedManuscript{
-		Source:     src,
-		HadBOM:     hadBOM,
-		Items:      items,
-		Unresolved: make([]string, 0),
-	}
-	seen := make(map[string]int)             // CSL item ID → Papers 下标
-	unseen := make(map[string]bool)          // 已记入 Unresolved 的 token（去重）
-	resolved := make(map[string]tokenResult) // 同一 token 只查库/联网一次
-
+	res := parseCitations(src)
+	seen := make(map[string]int)
+	unseen := make(map[string]bool)
+	resolved := make(map[string]tokenResult)
 	for i := range res.Items {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		m := &res.Items[i]
-		token := m.Token
-		r, ok := resolved[token]
-		if !ok && m.PaperIndex != -1 {
-			r.paper, r.err = resolvePaper(ctx, store, fetcher, token, allowNoAbstract)
-			resolved[token] = r
-		}
-		if r.err != nil {
-			return nil, r.err
-		}
-		p := r.paper
-		if p == nil {
-			if !unseen[token] {
-				unseen[token] = true
-				res.Unresolved = append(res.Unresolved, token)
+		r, cached := resolved[m.Token]
+		if m.Reason != "" {
+			r = tokenResult{reason: m.Reason}
+		} else if !cached {
+			var err error
+			r, err = resolvePaper(ctx, store, fetcher, m.Token, allowNoAbstract)
+			if err != nil {
+				return nil, err
 			}
+			resolved[m.Token] = r
+		}
+		if r.paper == nil {
+			if !unseen[m.Token] {
+				unseen[m.Token] = true
+				res.Unresolved = append(res.Unresolved, m.Token)
+			}
+			res.UnresolvedDetails = append(res.UnresolvedDetails, UnresolvedCitation{Token: m.Token, Line: m.Line, Column: m.Column, Reason: r.reason})
 			m.PaperIndex = -1
 			continue
 		}
-		if p.ID == "" {
-			p.ID = p.ComputeID()
-		}
-		id := csl.ItemID(*p)
-		idx, ok := seen[id]
+		key := csl.ItemID(*r.paper)
+		idx, ok := seen[key]
 		if !ok {
 			idx = len(res.Papers)
-			seen[id] = idx
-			res.Papers = append(res.Papers, *p)
+			seen[key] = idx
+			res.Papers = append(res.Papers, *r.paper)
+		} else if !cached {
+			// 反查可能在本地键首次引用后补足字段，所有别名共享最后一次合并结果。
+			res.Papers[idx] = *r.paper
+		}
+		if typ, _, ok := textutil.Identifier(m.Token); ok && typ == "title" {
+			res.TitleMatched = true
 		}
 		m.PaperIndex = idx
 	}
 	return res, nil
 }
 
-// tokenResult 缓存单个 token 的语义结果；错误在首次出现时直接终止本次解析。
+func parseCitations(src string) *ResolvedManuscript {
+	res := &ResolvedManuscript{HadBOM: strings.HasPrefix(src, "\uFEFF"), Source: strings.TrimPrefix(src, "\uFEFF"), Unresolved: []string{}}
+	lines := strings.Split(res.Source, "\n")
+	text, _, refs := textutil.CitationLines(lines)
+	offset := 0
+	for i, line := range text {
+		res.HasRefs = res.HasRefs || refs[i]
+		for _, m := range textutil.CitationCandidateRE.FindAllStringSubmatchIndex(line, -1) {
+			raw := lines[i][m[0]:m[1]]
+			item := ResolvedItem{Start: offset + m[0], End: offset + m[1], Raw: raw, Token: raw, Line: i + 1, Column: utf8.RuneCountInString(lines[i][:m[0]]) + 1}
+			tokens := textutil.CitationTokens(line[m[2]:m[3]])
+			switch {
+			case !strings.HasSuffix(raw, "]"):
+				item.Reason = "unclosed"
+			case len(tokens) == 0:
+				item.Reason = "malformed"
+			default:
+				for _, token := range tokens {
+					item.Token = token
+					if len(tokens) > 1 {
+						item.Raw = "[@" + token + "]"
+					}
+					res.Items = append(res.Items, item)
+					// 组合中只有首项消费原始占位符，后续成员在同一末尾位置插入，便于精确还原。
+					item.Start = item.End
+				}
+				continue
+			}
+			res.Items = append(res.Items, item)
+		}
+		offset += len(lines[i]) + 1
+	}
+	return res
+}
+
 type tokenResult struct {
-	paper *model.Paper
-	err   error
+	paper  *model.Paper
+	reason string
 }
 
 // FormatManuscript 用 CSL 样式渲染正文引用标记与文末列表。
@@ -252,7 +274,9 @@ func FormatManuscript(res *ResolvedManuscript, style *csl.Style) (*ManuscriptRes
 	b.WriteString(res.Source[pos:])
 	out.Text = b.String()
 	out.Restore = &RestoreMap{Version: RestoreMapVersion, HadBOM: res.HadBOM, BodyBytes: b.Len(), Spans: spans}
-	out.Bibliography, err = renderer.Bibliography()
+	if !res.HasRefs {
+		out.Bibliography, err = renderer.Bibliography()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -281,171 +305,54 @@ func FormatPreview(res *ResolvedManuscript) *ManuscriptResult {
 	}
 	b.WriteString(res.Source[pos:])
 	out.Text = b.String()
-	out.Bibliography = previewBibliography(res.Papers)
+	if !res.HasRefs {
+		out.Bibliography = previewBibliography(res.Papers)
+	}
 	return out
 }
 
-// markdownRange 是源码中的半开字节区间。
-type markdownRange struct{ start, end int }
-
-// markdownCodeRanges 识别围栏代码、缩进代码和行内代码，供引用解析统一跳过。
-func markdownCodeRanges(src string) []markdownRange {
-	var ranges []markdownRange
-	fenceChar, fenceLen, offset := byte(0), 0, 0
-	for offset < len(src) {
-		line, end := markdownLine(src, offset)
-		if fenceChar != 0 {
-			if closesMarkdownFence(line, fenceChar, fenceLen) {
-				ranges[len(ranges)-1] = markdownRange{ranges[len(ranges)-1].start, end}
-				fenceChar = 0
-			}
-		} else if ch, n, ok := opensMarkdownFence(line); ok {
-			ranges = append(ranges, markdownRange{offset, end})
-			fenceChar, fenceLen = ch, n
-		} else {
-			if isIndentedCode(line) {
-				ranges = append(ranges, markdownRange{offset, end})
-			} else {
-				ranges = append(ranges, inlineCodeRanges(line, offset)...)
-			}
-		}
-		offset = end
-	}
-	if fenceChar != 0 && len(ranges) > 0 {
-		ranges[len(ranges)-1].end = len(src)
-	}
-	return ranges
-}
-
-func markdownLine(src string, offset int) (line string, end int) {
-	end = len(src)
-	if idx := strings.IndexByte(src[offset:], '\n'); idx >= 0 {
-		end = offset + idx + 1
-	}
-	contentEnd := end
-	if contentEnd > offset && src[contentEnd-1] == '\n' {
-		contentEnd--
-	}
-	if contentEnd > offset && src[contentEnd-1] == '\r' {
-		contentEnd--
-	}
-	return src[offset:contentEnd], end
-}
-
-func isIndentedCode(line string) bool {
-	return strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "    ")
-}
-
-func inlineCodeRanges(line string, offset int) []markdownRange {
-	var ranges []markdownRange
-	for i := 0; i < len(line); {
-		if line[i] != '`' || isEscaped(line, i) {
-			i++
-			continue
-		}
-		n := 1
-		for i+n < len(line) && line[i+n] == '`' {
-			n++
-		}
-		if close := inlineCodeEnd(line, i+n, n); close >= 0 {
-			ranges = append(ranges, markdownRange{offset + i, offset + close})
-			i = close
-		} else {
-			i += n
-		}
-	}
-	return ranges
-}
-
-func opensMarkdownFence(line string) (byte, int, bool) {
-	indent := len(line) - len(strings.TrimLeft(line, " "))
-	if indent > 3 || indent == len(line) || (line[indent] != '`' && line[indent] != '~') {
-		return 0, 0, false
-	}
-	ch := line[indent]
-	n := 1
-	for indent+n < len(line) && line[indent+n] == ch {
-		n++
-	}
-	if n < 3 || (ch == '`' && strings.Contains(line[indent+n:], "`")) {
-		return 0, 0, false
-	}
-	return ch, n, true
-}
-
-func closesMarkdownFence(line string, ch byte, length int) bool {
-	line = strings.TrimLeft(line, " ")
-	if len(line)-len(strings.TrimLeft(line, " ")) > 3 || !strings.HasPrefix(line, strings.Repeat(string(ch), length)) {
-		return false
-	}
-	return strings.Trim(line[length:], " \t\r") == ""
-}
-
-func inlineCodeEnd(line string, start, length int) int {
-	delim := strings.Repeat("`", length)
-	for pos := start; pos < len(line); {
-		offset := strings.Index(line[pos:], delim)
-		if offset < 0 {
-			return -1
-		}
-		i := pos + offset
-		end := i + length
-		if (i == 0 || line[i-1] != '`') && (end == len(line) || line[end] != '`') && !isEscaped(line, i) {
-			return end
-		}
-		pos = end
-	}
-	return -1
-}
-
-func isEscaped(s string, i int) bool {
-	n := 0
-	for i > n && s[i-n-1] == '\\' {
-		n++
-	}
-	return n%2 == 1
-}
-
-func insideCodeRange(ranges []markdownRange, start, end int) bool {
-	for _, r := range ranges {
-		if start < r.end && end > r.start {
-			return true
-		}
-	}
-	return false
-}
-
-// resolvePaper 解析单个 token 为论文；语义未命中返回 (nil, nil)，运行错误向上返回。
-//
-// 裸 token → 视为 citeKey 查库（先精确，未命中再 strings.ToUpper 一次）；
-// 带前缀 → MetadataFetcher.Fetch 现场反查，成功后 UpsertPaper 入库并以返回的 citeKey 补回。
-func resolvePaper(ctx context.Context, store PaperStore, fetcher Fetcher, token string, allowNoAbstract bool) (*model.Paper, error) {
+// resolvePaper 运行错误直接返回。语义未命中和冲突保留逐处原因，交由严格模式阻断。
+func resolvePaper(ctx context.Context, store PaperStore, fetcher Fetcher, token string, allowNoAbstract bool) (tokenResult, error) {
 	if store == nil {
-		return nil, fmt.Errorf("manuscript: 未初始化文献库，无法解析 %s", token)
+		return tokenResult{}, fmt.Errorf("manuscript: 未初始化文献库，无法解析 %s", token)
 	}
-	if idType, ident, ok := textutil.Identifier(token); ok {
-		if ident == "" || fetcher == nil {
-			return nil, nil
+	idType, ident, isIdentifier := textutil.Identifier(token)
+	if !isIdentifier {
+		p, err := store.GetByCiteKey(token)
+		if err == nil && p == nil {
+			p, err = store.GetByCiteKey(strings.ToUpper(token))
 		}
-		p, err := fetcher.Fetch(ctx, idType, ident)
-		if err != nil {
-			return nil, fmt.Errorf("manuscript: 反查 %s 失败: %w", token, err)
-		}
-		if p == nil || (!allowNoAbstract && !p.HasAbstract()) {
-			return nil, nil
-		}
-		key, _, err := store.UpsertPaper(*p)
-		if err != nil {
-			return nil, fmt.Errorf("manuscript: 入库 %s 失败: %w", token, err)
-		}
-		p.CiteKey = key
-		return p, nil
+		return tokenResult{paper: p, reason: "not_found"}, err
 	}
-	p, err := store.GetByCiteKey(token)
-	if err != nil || p != nil {
-		return p, err
+	if ident == "" || fetcher == nil {
+		return tokenResult{reason: "not_resolved"}, nil
 	}
-	return store.GetByCiteKey(strings.ToUpper(token))
+	p, err := fetcher.Fetch(ctx, idType, ident)
+	if err != nil {
+		return tokenResult{}, fmt.Errorf("manuscript: 反查 %s 失败: %w", token, err)
+	}
+	if p == nil {
+		return tokenResult{reason: "not_found_or_ambiguous"}, nil
+	}
+	if !allowNoAbstract && !p.HasAbstract() {
+		return tokenResult{reason: "no_abstract"}, nil
+	}
+	key, _, err := store.UpsertPaper(*p)
+	if errors.Is(err, storage.ErrIdentityConflict) {
+		return tokenResult{reason: "identity_conflict"}, nil
+	}
+	if err != nil {
+		return tokenResult{}, fmt.Errorf("manuscript: 入库 %s 失败: %w", token, err)
+	}
+	// 取实际合并后的记录，避免稀疏反查覆盖已核实作者、期刊或页码。
+	full, err := store.GetByCiteKey(key)
+	if err != nil {
+		return tokenResult{}, err
+	}
+	if full == nil {
+		return tokenResult{}, fmt.Errorf("manuscript: 无法读取已合并文献 %s", key)
+	}
+	return tokenResult{paper: full}, nil
 }
 
 // previewMark 预览模式内联标记：有 DOI 用 [@doi:{DOI} — {标题}]，否则 [@标题]。

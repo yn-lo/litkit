@@ -298,3 +298,23 @@ func TestSSRFProtectionPublicHostname(t *testing.T) {
 		t.Fatal("expected validated IPs only")
 	}
 }
+
+func TestBadProxyDisablesNetwork(t *testing.T) {
+	var hit atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit.Store(true) }))
+	defer srv.Close()
+	for _, raw := range []string{"ftp://marker:marker@invalid", "http://marker:marker@host:bad", "http://", "socks5://host:90000"} {
+		u, err := ParseProxyURL(raw)
+		if err == nil || strings.Contains(err.Error(), "marker") {
+			t.Errorf("unsafe proxy diagnostic %v", err)
+		}
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"?mailto=marker&email=marker", nil)
+		res, err := New(Options{Proxy: u}).Do(t.Context(), req)
+		if res != nil {
+			_ = res.Body.Close()
+		}
+		if err == nil || hit.Load() || strings.Contains(err.Error(), "marker") {
+			t.Errorf("network or disclosure after invalid proxy: %v", err)
+		}
+	}
+}

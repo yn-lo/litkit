@@ -8,9 +8,9 @@
 
 litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**面向护理与临床医学科研工作**——覆盖论文从选题检索、文献管理到数据统计与撰写的全流程，医学生同样适用；聚焦临床/人群研究写作，不面向生化等基础实验学科。CLI 为唯一接口，面向 AI agent 与命令行用户：
 
-- **跨源检索**：arxiv / PubMed / bioRxiv / medRxiv / Semantic Scholar / OpenAlex / Crossref / DOAJ 并发检索 + 去重；摘要工作流（默认不下载 PDF、不抽取全文）；`crossref`/`doaj` 支持中文语料检索。
+- **跨源检索**默认并发查询 arXiv、PubMed、Semantic Scholar、OpenAlex、Crossref 和 DOAJ，合并重复结果。中文文献可用 `-s crossref,doaj`。
 - **文献入库**：按 DOI / PMID / arXiv / 标题反查元数据；`lib add --doi` 反查即入库；本地 SQLite 文献库管理。
-- **全文获取**：按 citeKey / DOI 取回——Unpaywall OA 优先 → 可选 Sci-Hub 兜底；PDF 落盘 + 全文缓存（再次取回零网络）。
+- **全文获取**：按 citeKey / DOI 取回——Unpaywall OA 优先 → 可选 Sci-Hub 兜底；PDF 落盘并缓存全文。仅复用或清理本库下载且内容、路径与文献相符的文件。
 - **规范引用**：CSL 渲染（citeproc-js 内嵌），内置 GB/T 7714—2025 / APA / IEEE，支持自定义 `.csl`；导出 BibTeX / RIS / 文本。
 - **手稿排版**：解析 `[@citeKey]` 占位符并按 CSL 样式生成引用；`--preview` 输出独立调试/草稿视图，`--docx` 转 Word。
 - **撰写合规门禁**：机械化规则验证（语言 / 结构 / 统计 / 标点 / 引用 / 行文 / 字数），`verify` 三档模式；`fix` 自动修正可修项。
@@ -21,7 +21,7 @@ litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**�
 
 | 能力         | 说明                                                                                                              |
 | ------------ | ----------------------------------------------------------------------------------------------------------------- |
-| 跨源检索     | 8 源并发 + 去重；`-s` 源过滤 / `-n` 每源条数 / `--mode tiab\|full` / `--years N` / `--since YEAR` / `-y YEAR` / `--exclude` |
+| 跨源检索     | 6 个默认源，2 个可选源，`-s` 源过滤 / `-n` 每源条数 / `--mode tiab\|full` / `--years N` / `--since YEAR` / `-y YEAR` / `--exclude` |
 | 源清单       | `sources` 列出已注册检索源及其限速配置                                                                             |
 | 元数据反查   | `metadata doi\|pmid\|arxiv\|title <id>` 反查元数据（查询）；`lib add --doi <DOI>` 反查并入库                       |
 | 全文获取     | `fetch <citeKey\|doi>`：Unpaywall OA → 可选 Sci-Hub 兜底；PDF 落盘 + 全文缓存（再次取回零网络）                          |
@@ -36,10 +36,12 @@ litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**�
 
 - 默认检索和入库要求摘要。`search --keep-no-abstract` 可查看缺摘要结果，缺摘要条目不入库。`search`、`lib add`、`manuscript` 均可用 `--allow-no-abstract` 显式允许缺摘要入库。只在 `fetch` 时取全文。
 - 手动录入的 `abstractSource` 可为 `original`（原摘要）、`manual`（人工整理，默认）或 `ai`（AI 生成）。无摘要或标为 `ai` 的文献跳过引用评分。`lib get` 可核对来源和上游提供的正式版 DOI。
-- `search --record query.json` 另存检索条件和结果，文件须不存在。`--no-store` 仍可单独使用。
+- `search --record query.json` 在新文件中保存各源实际检索条件、窗口、过滤数、失败原因及结果。可配合 `--no-store`。检查 `warnings` 和 `errors`，部分源失败时退出 3，全部失败时退出 1。
 - `verify --strict` 将人工复核也视为未通过。`manuscript --strict` 遇到未解析引用时不写排版产物。两种情况均返回退出码 1。可用全局 `--json-errors` 获取结构化命令错误。
-- 同稿多章用 `litkit verify manuscript/*.md --aggregate --mode final --strict`，核对文件顺序。先用 `litkit fix draft.md --dry-run` 预览，再用 `--backup` 备份并写回。已有 `.bak` 会阻止覆盖。
-- `manuscript --clusters` 列出逐处引用。已有文末列表时用 `--keep-references` 保留并手工核对编号。`export --keys Aaa,Bbb --strict` 避免部分导出，跨项目应传完整元数据。
+- `verify` 与 `fix` 必须唯一匹配项目规范，独立文稿可用内置预设。单章用 `--mode chapter`，同稿多章按顺序用 `litkit verify manuscript/*.md --aggregate --mode final --strict`。查看 `scope.rules` 和 `scope.skipped`，零规则、文末待核条目、评分低或模型分歧大时需人工复核。
+- 用 `litkit fix draft.md --dry-run` 对照逐行修改。归属不明的引用保留原位，见 `review`。确认后用 `--backup` 备份并写回，已有 `.bak` 会阻止覆盖。
+- `manuscript --clusters` 列出逐处引用。按 `unresolvedDetails` 的原稿行列修复损坏或未解析的标记。用 `--keep-references` 保留已有列表时，人工核对编号和附录引文。
+- `export --keys Aaa,Bbb --strict` 防止部分导出。跨项目传完整元数据，先消除短键冲突。BibTeX 和 RIS 省略人工概述、AI 摘要和来源不明的摘要，详见 `omittedAbstracts`。
 
 ## 检索源
 
@@ -50,7 +52,7 @@ litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**�
 - **学科源**：arxiv（预印本）、PubMed（生物医学）、bioRxiv / medRxiv（生命科学预印本）
 - **全文通道**：Unpaywall（OA 解析，需邮箱）→ Sci-Hub（兜底，合规风险自知）
 
-全部源均提供摘要（FR-SEARCH-03）。已知上游限制：Semantic Scholar 匿名限速（429）；Sci-Hub 镜像不稳定、可用性随时变化，是否启用由用户自行评估。
+默认近 3 年、每源 5 条适合试词。各源可缺摘要或限流。用 `-s biorxiv,medrxiv` 仅筛近期批次。预印本的 `publishedDoi` 指向上游明确关联的正式版，引用前请另行核对。Sci-Hub 默认关闭，启用前请评估合规风险。
 
 ## 环境变量
 
@@ -61,9 +63,11 @@ litkit 是一个 Go 编写的论文工具包（Go 1.26 / cobra / SQLite），**�
 | `LITKIT_WORK_DIR`                                  | 工作目录（默认当前目录；不向父级继承）                  |
 | `LITKIT_ENV_FILE`                                  | 可选，显式指定 `.env` 路径                              |
 | `LITKIT_LANG`                                      | 默认写作语言（zh / en，未设置时优先推断项目规范）                        |
-| `LITKIT_HTTP_TIMEOUT_MS` / `LITKIT_HTTP_RETRIES` | 可选，单请求超时（默认 15000ms）/ 429、5xx 重试次数（默认 2） |
-| `LITKIT_PROXY_URL`                                 | 可选，显式代理（http/https/socks5）；设置后全部外呼（检索/元数据/全文/LLM 评分）走代理 |
-| `LITKIT_SEMANTIC_SCHOLAR_API_KEY`                  | 可选，提升 Semantic Scholar 限速                        |
+| `LITKIT_HTTP_TIMEOUT_MS` / `LITKIT_HTTP_RETRIES` | 可选，单请求超时（默认 15000ms）/ 无请求体 GET 遇 429、503 或暂时性网络故障时的重试次数（默认各 2 次） |
+| `LITKIT_PROXY_URL`                                 | 可选，显式代理（http/https/socks5）；全部外呼统一走代理。配置无效时停用外呼，本地命令仍可用 |
+| `LITKIT_SEMANTIC_SCHOLAR_API_KEY` | 可选，Semantic Scholar 检索凭据 |
+| `LITKIT_PUBMED_API_KEY` / `LITKIT_OPENALEX_API_KEY` | 可选，PubMed 和 OpenAlex 检索与反查凭据 |
+| `LITKIT_CONTACT_EMAIL` | 可选，检索和反查时发给 PubMed、Crossref 和 OpenAlex 的联系邮箱 |
 | `LITKIT_DEFAULT_MAX_RESULTS` / `LITKIT_DEFAULT_RECENT_YEARS` / `LITKIT_DEFAULT_SEARCH_MODE` / `LITKIT_SEARCH_TIMEOUT_MS` | 可选，检索默认值：每源条数（5）/ 最近年数（3）/ 检索等级（tiab）/ 检索超时 |
 | `LITKIT_SEARCH_SOURCES` / `LITKIT_SEARCH_EXCLUDE_SOURCES` | 可选，默认检索源白名单 / 排除源（逗号分隔；显式 `-s` 时覆盖，未知源告警后忽略） |
 | `LITKIT_UNPAYWALL_EMAIL`                           | 可选，Unpaywall 合规邮箱（不设则跳过 OA 通道）          |
@@ -113,9 +117,9 @@ litkit fetch <citeKey>                                 # 4. 取回全文（Unpay
 litkit manuscript draft.md --lang zh                   # 5. 手稿排版（[@citeKey] → [1][2]）
 litkit manuscript draft.md --preview                   # 5b. 预览版，便于人工核查
 litkit lint init --type empirical --lang zh            # 6. 生成撰写约束（已有工作目录时补齐）
-litkit verify chapter1.md --mode draft                 # 6b. 撰写合规门禁
-litkit fix chapter1.md                                 # 6c. 自动修正可修项（原地覆盖）
-litkit verify chapter1.md --report citation-refs       # 6d. 引用相关性 LLM 评分（需配置模型凭据）
+litkit verify chapter1.md --mode chapter               # 6b. 单章检查
+litkit fix chapter1.md --dry-run                       # 6c. 逐行预览可修项
+litkit verify draft.md --report citation-refs          # 6d. 引用相关性 LLM 评分（需配置模型凭据）
 ```
 
 ## 接口与文档

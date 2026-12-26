@@ -99,7 +99,7 @@ func TestReconstructOpenAlexAbstract_ignoresHugePositions(t *testing.T) {
 }
 
 func TestParseOpenAlexJSON(t *testing.T) {
-	papers, err := parseOpenAlexJSON([]byte(openAlexSample))
+	papers, err := parseOpenAlexJSON([]byte(openAlexSample), nil)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestParseOpenAlexJSON(t *testing.T) {
 }
 
 func TestParseOpenAlexJSON_invalidJSON(t *testing.T) {
-	_, err := parseOpenAlexJSON([]byte("not json"))
+	_, err := parseOpenAlexJSON([]byte("not json"), nil)
 	if err == nil {
 		t.Fatal("非法 JSON 应报错")
 	}

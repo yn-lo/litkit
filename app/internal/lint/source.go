@@ -6,6 +6,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"litkit/internal/util/textutil"
 )
 
 // Source 表示一个待验证的 Markdown 文件。
@@ -19,33 +21,15 @@ type Source struct {
 	// bodyIdx 记录 Body[i] 对应的原始行号（1 起），供规则定位违规行。
 	citeLines []string // 含表格及封面，行号与原文对齐
 	bodyIdx   []int
+	refLines  []int // 编号文献条目的原始行号，1 起
 }
 
-var refEntry = regexp.MustCompile(`^(?:\[\d+\]|\d+[.、)])\s*\S`)
-
-// isRefsHeading 仅识别规范的参考文献标题及有限别名，避免把
-// “References to methods”等普通章节误判为参考文献段。
-// 标题可带编号与末尾标点（如 “## 6. 参考文献”），先剥离再比对。
-func isRefsHeading(trimmed string) bool {
-	if !strings.HasPrefix(trimmed, "#") {
-		return false
-	}
-	_, _, text := headingLevel(trimmed)
-	title := strings.ToLower(strings.TrimSpace(strings.Trim(text, "：:.、 ")))
-	title = strings.NewReplacer("（", "(", "）", ")", " ", "").Replace(title)
-	switch title {
-	case "参考文献", "主要参考文献", "参考文献(references)", "主要参考文献(references)", "参考资料",
-		"references", "reference", "referencelist", "bibliography", "workscited":
-		return true
-	default:
-		return false
-	}
-}
+var refEntry = regexp.MustCompile(`^(?:\[\d+\]|\d+[.、)])`)
 
 // ParseSource 从文件路径解析 Source（无 spec，全部行参与分段）。
 // 分段逻辑：
 //   - 代码块：匹配的反引号/波浪号围栏及缩进代码行排除
-//   - 参考文献：从参考文献标题行开始到文件末尾排除
+//   - 参考文献：从参考文献标题行到下一个同级或更高级标题之前排除
 //   - 表格：以 | 开头的连续行排除
 //   - 其余为 Body
 func ParseSource(path string) (*Source, error) {
@@ -86,9 +70,8 @@ func sourceFromLines(path string, lines []string, spec *ManuscriptSpec) *Source 
 	// 作用域收口：首个 section 标题行号（1 起），0=无 sections 或未命中
 	coverEnd := firstSectionLine(lines, spec)
 
-	src := &Source{Path: path, Lines: lines, citeLines: make([]string, len(lines))}
-	codeLines := markdownCodeLines(lines)
-	inRefs := false
+	citeLines, codeLines, refs := textutil.CitationLines(lines)
+	src := &Source{Path: path, Lines: lines, citeLines: citeLines}
 	inAbstract := false
 	for i, ln := range lines {
 		lineNo := i + 1
@@ -96,27 +79,19 @@ func sourceFromLines(path string, lines []string, spec *ManuscriptSpec) *Source 
 		if codeLines[i] {
 			continue
 		}
-		refsHeading := !inRefs && isRefsHeading(trimmed)
-		if !inRefs && !refsHeading {
-			src.citeLines[i] = ln
+		if refs[i] {
+			src.HasRefs = true
+			if refEntry.MatchString(trimmed) {
+				src.RefCount++
+				src.refLines = append(src.refLines, lineNo)
+			}
+			continue
 		}
 		if isHeading(trimmed) {
 			_, _, text := headingLevel(trimmed)
 			inAbstract = isAbstractHeading(text)
 		} else if coverEnd > 0 && lineNo < coverEnd && !inAbstract {
 			// 封面区（首个 section 标题之前）：标题行保留，非摘要正文排除
-			continue
-		}
-		// 参考文献标题：自此到文件末尾排除
-		if refsHeading {
-			inRefs = true
-			src.HasRefs = true
-			continue
-		}
-		if inRefs {
-			if refEntry.MatchString(trimmed) {
-				src.RefCount++
-			}
 			continue
 		}
 		// 表格行排除
@@ -127,70 +102,6 @@ func sourceFromLines(path string, lines []string, spec *ManuscriptSpec) *Source 
 		src.bodyIdx = append(src.bodyIdx, lineNo)
 	}
 	return src
-}
-
-func frontMatterLines(lines []string) int {
-	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
-		for j := 1; j < len(lines); j++ {
-			switch strings.TrimSpace(lines[j]) {
-			case "---", "...":
-				return j + 1
-			}
-		}
-	}
-	return 0
-}
-
-// markdownCodeLines 为验证和修复提供相同的代码块范围（含围栏行）。
-// ponytail: 仅按顶层块分段；嵌套列表/引用的精确范围需升级为 CommonMark 块解析器。
-func markdownCodeLines(lines []string) []bool {
-	const codeIndentWidth = 4
-	protected := make([]bool, len(lines))
-	for i, n := 0, frontMatterLines(lines); i < n; i++ {
-		protected[i] = true
-	}
-	var fence byte
-	fenceLen := 0
-	paragraph := false
-	for i, line := range lines {
-		if protected[i] {
-			continue
-		}
-		char, length, tail := markdownFence(line)
-		if fence != 0 {
-			protected[i] = true
-			if char == fence && length >= fenceLen && tail == "" {
-				fence = 0
-			}
-			continue
-		}
-		indent := 0
-	indentLoop:
-		for _, c := range line {
-			switch c {
-			case ' ':
-				indent++
-			case '\t':
-				indent += codeIndentWidth - indent%codeIndentWidth
-			default:
-				break indentLoop
-			}
-		}
-		if indent >= codeIndentWidth && !paragraph {
-			protected[i] = true
-			continue
-		}
-		if char != 0 {
-			protected[i] = true
-			fence, fenceLen = char, length
-			paragraph = false
-			continue
-		}
-		// 缩进代码不能中断已开始的段落，跨行代码跨度可含缩进续行。
-		trimmed := strings.TrimSpace(line)
-		paragraph = trimmed != "" && !isHeading(trimmed)
-	}
-	return protected
 }
 
 // firstSectionLine 返回首个命中 spec.Sections 的标题行号（1 起）；
@@ -230,7 +141,7 @@ func (s *Source) BodyLineNumbers() []int {
 func (s *Source) CitationSource() *Source {
 	out := *s
 	if s.citeLines != nil {
-		out.Body = markdownTextForCheck(s.citeLines)
+		out.Body = s.citeLines
 		out.bodyIdx = make([]int, len(out.Body))
 		for i := range out.bodyIdx {
 			out.bodyIdx[i] = i + 1
@@ -239,27 +150,4 @@ func (s *Source) CitationSource() *Source {
 		out.Body = markdownTextForCheck(s.Body)
 	}
 	return &out
-}
-
-// SplitManuscript 保留原始字节。YAML 头部和已有参考文献不参与占位符渲染。
-func SplitManuscript(raw string) (prefix, body, refs string) {
-	lines := strings.Split(raw, "\n")
-	lines[0] = strings.TrimPrefix(lines[0], "\uFEFF")
-	protected := markdownCodeLines(lines)
-	front := frontMatterLines(lines)
-	start, end, pos := 0, len(raw), 0
-	for i, ln := range lines {
-		if i == 0 && strings.HasPrefix(raw, "\uFEFF") {
-			pos = len("\uFEFF")
-		}
-		if !protected[i] && isRefsHeading(strings.TrimSpace(ln)) {
-			end = pos
-			break
-		}
-		pos += len(ln) + 1
-		if i+1 == front {
-			start = min(pos, len(raw))
-		}
-	}
-	return raw[:start], raw[start:end], raw[end:]
 }

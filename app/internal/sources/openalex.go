@@ -34,6 +34,10 @@ func NewOpenAlexSource(httpClient *httpclient.Client, limiter *ratelimit.Limiter
 
 // openAlexResponse OpenAlex API 响应结构。
 type openAlexResponse struct {
+	apiStatus
+	Meta struct {
+		Count *int `json:"count"`
+	} `json:"meta"`
 	Results []openAlexWork `json:"results"`
 }
 
@@ -63,7 +67,7 @@ type openAlexPrimaryLocation struct {
 
 // Search 调用 OpenAlex API 并解析 JSON。
 func (o *OpenAlexSource) Search(ctx context.Context, query string, opts SearchOptions) ([]model.Paper, error) {
-	return o.search(ctx, "openalex", mailUserAgent,
+	return o.search(ctx, opts,
 		func() (string, error) { return o.buildURL(query, opts) }, parseOpenAlexJSON)
 }
 
@@ -103,6 +107,14 @@ func (o *OpenAlexSource) buildURL(query string, opts SearchOptions) (string, err
 		q.Set("filter", strings.Join(parts, ","))
 	}
 	q.Set("per-page", strconv.Itoa(ensureMax(opts.MaxResults, defaultMaxResults)))
+	mode := modeTiab
+	if tiab == "" {
+		mode = modeFull
+		if opts.Mode != modeFull {
+			opts.warn("检索词含逗号，已改用扩展字段")
+		}
+	}
+	opts.recordQuery(mode, q)
 	return o.BaseURL + "?" + q.Encode(), nil
 }
 
@@ -117,10 +129,16 @@ func ParseOpenAlexWork(data []byte) (model.Paper, error) {
 }
 
 // parseOpenAlexJSON 解析 OpenAlex JSON 为 []Paper。
-func parseOpenAlexJSON(data []byte) ([]model.Paper, error) {
+func parseOpenAlexJSON(data []byte, record *model.SourceRecord) ([]model.Paper, error) {
 	var r openAlexResponse
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, fmt.Errorf("parse openalex: %w", err)
+	}
+	if err := r.validate(r.Results == nil); err != nil {
+		return nil, err
+	}
+	if record != nil {
+		record.UpstreamTotal = r.Meta.Count
 	}
 	papers := make([]model.Paper, 0, len(r.Results))
 	for _, w := range r.Results {

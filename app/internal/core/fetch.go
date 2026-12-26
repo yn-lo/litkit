@@ -16,6 +16,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +40,7 @@ type FetchResult struct {
 	CiteKey  string `json:"citeKey"`
 	PdfPath  string `json:"pdfPath,omitempty"` // PDF 落盘路径（缓存命中且无本地 PDF 时为空）
 	Fulltext string `json:"fulltext"`
+	Warning  string `json:"warning,omitempty"`
 	Via      string `json:"via"` // cache | unpaywall | scihub
 }
 
@@ -102,70 +104,134 @@ func (f *FulltextFetcher) Fetch(ctx context.Context, ref string) (*FetchResult, 
 	if err != nil {
 		return nil, fmt.Errorf("fetch: 读取全文缓存失败: %w", err)
 	}
-	path := PDFPath(f.downloadDir, p.CiteKey)
-	if st, statErr := os.Stat(path); statErr != nil || !st.Mode().IsRegular() || st.Size() == 0 {
-		path = ""
-	}
-	// 扫描件可能没有文本层，需同时有成功抽取后记录的直链与落盘文件。
-	if strings.TrimSpace(ft) != "" || (p.PdfURL != "" && path != "") {
-		return &FetchResult{CiteKey: p.CiteKey, PdfPath: path, Fulltext: ft, Via: "cache"}, nil
-	}
-
-	if p.DOI == "" {
-		return nil, fmt.Errorf("fetch: 论文 %s 无 DOI，Unpaywall/Sci-Hub 均需 DOI", p.CiteKey)
-	}
-
-	pdfPath, pdfURL, via, err := f.fetchPDF(ctx, p)
+	stamp, err := f.store.PDFStamp(p.CiteKey)
 	if err != nil {
 		return nil, err
 	}
-
-	text, err := f.extractText(pdfPath)
+	path := PDFPath(f.downloadDir, p.CiteKey)
+	owned, checkErr := verifiedPDF(path, f.store.Path(), p, stamp)
+	if strings.TrimSpace(ft) != "" || owned {
+		res := &FetchResult{CiteKey: p.CiteKey, Fulltext: ft, Via: "cache"}
+		if owned {
+			res.PdfPath = path
+		}
+		if checkErr != nil {
+			res.Warning = checkErr.Error()
+		}
+		return res, nil
+	}
+	if checkErr != nil {
+		return nil, checkErr
+	}
+	if p.DOI == "" || (p.Source == "arxiv" && p.ArXivID != "" && !strings.HasPrefix(p.DOI, "10.48550/arxiv.")) {
+		return nil, fmt.Errorf("fetch: 论文 %s 无 DOI 或只有相关版本 DOI，无法按当前版本获取全文", p.CiteKey)
+	}
+	data, pdfURL, via, err := f.fetchPDF(ctx, p)
 	if err != nil {
-		// 抽取失败不删除已落盘 PDF（FR-FETCH-05）
-		return nil, fmt.Errorf("fetch: 抽取全文失败（PDF 已保存至 %s）: %w", pdfPath, err)
+		return nil, err
 	}
-	// 抽取成功（可能为空文本——扫描版 PDF 无文本层），全文缓存入库。
-	// 写入失败必须上报：否则调用方以为缓存成功，后续 fetch 会重复下载并覆盖同一 PDF。
-	if err := f.store.SetFulltext(p.CiteKey, text); err != nil {
-		return nil, fmt.Errorf("fetch: 全文已抽取（PDF 已保存至 %s），但缓存入库失败: %w", pdfPath, err)
+	if err := writeFetchedFile(path, data); err != nil {
+		return nil, fmt.Errorf("fetch: 无法独占写入 PDF: %w", err)
 	}
-	if err := f.store.SetPDFURL(p.CiteKey, pdfURL); err != nil {
-		return nil, fmt.Errorf("fetch: PDF 已保存至 %s，但记录 PDF 地址失败: %w", pdfPath, err)
+	// 从收到的同一份字节提取正文和计算凭证，避免重新打开路径时读到其他文件。
+	text, err := extractText(data)
+	if err != nil {
+		return nil, fmt.Errorf("fetch: 抽取全文失败（PDF 已保存至 %s）: %w", path, err)
 	}
+	stamp, err = pdfStamp(path, f.store.Path(), p, data)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.store.CachePDF(p.CiteKey, text, httpclient.RedactURL(pdfURL), stamp); err != nil {
+		return nil, fmt.Errorf("fetch: PDF 已保存至 %s，但缓存入库失败: %w", path, err)
+	}
+	return &FetchResult{CiteKey: p.CiteKey, PdfPath: path, Fulltext: text, Via: via}, nil
+}
 
-	return &FetchResult{CiteKey: p.CiteKey, PdfPath: pdfPath, Fulltext: text, Via: via}, nil
+// pdfStamp 将记录绑定到数据库和实际文件路径，目录切换或共享下载目录时不借用同名文件。
+func pdfStamp(path, dbPath string, p *model.Paper, data []byte) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", dbPath, p.CiteKey, model.NormalizeDOI(p.DOI), path)
+	h.Write(data)
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+func verifiedPDF(path, dbPath string, p *model.Paper, stamp string) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	unknown := fmt.Errorf("无法确认 PDF 归属，已保留同名文件 %s", path)
+	if stamp == "" || !info.Mode().IsRegular() || info.Size() > maxPDFBytes {
+		return false, unknown
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = file.Close() }()
+	data, err := readLimited(file, maxPDFBytes)
+	if err != nil {
+		return false, err
+	}
+	actual, err := pdfStamp(path, dbPath, p, data)
+	if err != nil {
+		return false, err
+	}
+	if actual != stamp {
+		return false, unknown
+	}
+	return true, nil
+}
+
+// RemoveOwnedPDF 在删除文献后再次按原记录核验文件，无法证明归属时保留。
+func RemoveOwnedPDF(dir, dbPath string, p *model.Paper, stamp string) (bool, error) {
+	path := PDFPath(dir, p.CiteKey)
+	if owned, err := verifiedPDF(path, dbPath, p, stamp); err != nil || !owned {
+		return false, err
+	}
+	if err := os.Remove(path); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // fetchPDF 优先逐条尝试 OA 直链，落地页次之，最后才考虑已配置的其他来源。
-func (f *FulltextFetcher) fetchPDF(ctx context.Context, p *model.Paper) (string, string, string, error) {
+func (f *FulltextFetcher) fetchPDF(ctx context.Context, p *model.Paper) ([]byte, string, string, error) {
 	urls, reason := f.resolveUnpaywallWithReason(ctx, p.DOI)
 	var failures []string
 	for j, u := range urls {
 		if err := ctx.Err(); err != nil {
-			return "", "", "", err
+			return nil, "", "", err
 		}
-		path, err := f.downloadPDF(ctx, u, p.CiteKey)
+		data, err := f.downloadPDF(ctx, u)
 		if err == nil {
-			return path, u, "unpaywall", nil
+			return data, u, "unpaywall", nil
 		}
 		failures = append(failures, fmt.Sprintf("候选 %d: %v", j+1, err))
 	}
 	if err := ctx.Err(); err != nil {
-		return "", "", "", err
+		return nil, "", "", err
 	}
 	if len(failures) > 0 {
 		reason = strings.Join(failures, "；")
 	}
 	u, other := f.resolveSciHubWithReason(ctx, p.DOI)
 	if u != "" {
-		path, err := f.downloadPDF(ctx, u, p.CiteKey)
+		data, err := f.downloadPDF(ctx, u)
 		if err == nil {
-			return path, u, "scihub", nil
+			return data, u, "scihub", nil
 		}
 		other = err.Error()
 	}
-	return "", "", "", fmt.Errorf("fetch: 未找到可用 PDF：Unpaywall（%s）；Sci-Hub（%s）", reason, other)
+	return nil, "", "", fmt.Errorf("fetch: 未找到可用 PDF：Unpaywall（%s）；Sci-Hub（%s）", reason, other)
 }
 
 // lookup 定位论文：3–5 位纯字母视为 cite_key，否则按 DOI 查询。
@@ -366,44 +432,36 @@ func readLimited(r io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// downloadPDF 下载 PDF 并落盘为 <downloadDir>/<citeKey>.pdf；返回落盘路径。
-func (f *FulltextFetcher) downloadPDF(ctx context.Context, pdfURL, citeKey string) (string, error) {
+// downloadPDF 下载并校验 PDF 字节。
+func (f *FulltextFetcher) downloadPDF(ctx context.Context, pdfURL string) ([]byte, error) {
 	if err := os.MkdirAll(f.downloadDir, dirPerm); err != nil {
-		return "", fmt.Errorf("创建下载目录: %w", err)
+		return nil, fmt.Errorf("创建下载目录: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pdfURL, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", browserUA)
 	req.Header.Set("Accept", "application/pdf,*/*")
 	resp, err := f.pdfClient.Do(ctx, req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	if resp.ContentLength > maxPDFBytes {
-		return "", fmt.Errorf("PDF 大小 %d 超过上限 %d 字节", resp.ContentLength, maxPDFBytes)
+		return nil, fmt.Errorf("PDF 大小 %d 超过上限 %d 字节", resp.ContentLength, maxPDFBytes)
 	}
 	data, err := readLimited(resp.Body, maxPDFBytes)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if !looksLikePDF(data) {
-		return "", errors.New("响应内容不是 PDF")
+		return nil, errors.New("响应内容不是 PDF")
 	}
-	path := PDFPath(f.downloadDir, citeKey)
-	if path == "" {
-		return "", errors.New("未配置 PDF 落盘目录")
-	}
-	// 原子落盘：先写同目录临时文件再 rename，避免并发/中断留下半截 PDF 被当成有效缓存。
-	if err := writeFetchedFile(path, data); err != nil {
-		return "", err
-	}
-	return path, nil
+	return data, nil
 }
 
 // PDFPath 返回某 citeKey 的全文 PDF 落盘路径（fetch 与 lib rm 共用同一命名约定）。
@@ -415,7 +473,7 @@ func PDFPath(downloadDir, citeKey string) string {
 	return filepath.Join(downloadDir, citeKey+".pdf")
 }
 
-// writeFetchedFile 以临时文件 + rename 原子写入，失败时清理临时文件。
+// writeFetchedFile 使用同目录硬链接原子发布，目标存在时禁止覆盖，失败时清理临时文件。
 func writeFetchedFile(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".litkit-fetch-*")
 	if err != nil {
@@ -434,7 +492,7 @@ func writeFetchedFile(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	return os.Link(tmpName, path)
 }
 
 // looksLikePDFCheckSize 检查 PDF 魔数时读取的头部最大字节数。
@@ -452,18 +510,17 @@ func looksLikePDF(data []byte) bool {
 // extractText 用 ledongthuc/pdf 抽取 PDF 全文（FR-FETCH-05）。
 // 扫描版 PDF（无文本层）返回空文本，不视为错误。
 // 超长文本按 maxFulltextBytes 截断：报错会让已落盘 PDF 每次重下（无缓存凭证）。
-func (f *FulltextFetcher) extractText(pdfPath string) (text string, err error) {
+func extractText(raw []byte) (text string, err error) {
 	// ledongthuc/pdf 对畸形/截断 PDF 可能 panic：转成错误，避免整个命令崩溃。
 	defer func() {
 		if rec := recover(); rec != nil {
 			text, err = "", fmt.Errorf("PDF 解析失败（文件可能损坏）: %v", rec)
 		}
 	}()
-	fh, reader, err := pdf.Open(pdfPath)
+	reader, err := pdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = fh.Close() }()
 	b, err := reader.GetPlainText()
 	if err != nil {
 		return "", err

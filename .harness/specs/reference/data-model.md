@@ -93,7 +93,8 @@ type SourceError struct {
 ## 3. 去重键优先级
 
 ```
-DOI / PMID / arXiv ID 一致性校验 > 归一化题名与首位作者 > ID
+核对 DOI、PMID、arXiv ID 与版本。无共同标识时，归一化题名只用于找候选。
+先排除作者、年份、载体、卷期页等冲突，再核对摘要或作者与出版信息。
 ```
 
 ## 4. 入库键与引用标识（internal/storage）
@@ -102,9 +103,11 @@ DOI / PMID / arXiv ID 一致性校验 > 归一化题名与首位作者 > ID
 
 ```
 dedup_key（入库唯一键，FR-LIB-01）：
-    DOI（规范化）> PMID > arXiv ID > 归一化题名 + 首位作者 > Paper.ID
+    DOI（规范化）> PMID > arXiv ID > 本库唯一的 citeKey
 cite_key（引用标识，FR-LIB-06）：
-    3 字母 a-zA-Z 唯一；入库自动分配；重复检索保持不变；AI 引用与引用标记唯一入口
+    3 至 5 位英文字母，忽略大小写。删除时自动登记到 retired_cite_keys，分配新键时排除。
+pdf_stamp（下载凭证，FR-FETCH-04）
+    项目库路径、citeKey、DOI、文件路径及下载字节生成的 SHA-256。历史空值不授权使用或删除文件。
 ```
 
 `paper_refs` 表记录引用标记（FR-LIB-07）：`(cite_key, sentence_hash, manuscript)` 唯一，

@@ -36,7 +36,8 @@ func NewSemanticScholarSource(apiKey string, httpClient *httpclient.Client, limi
 
 // semanticScholarResponse Graph API 响应结构。
 type semanticScholarResponse struct {
-	Total int                    `json:"total"`
+	apiStatus
+	Total *int                   `json:"total"`
 	Data  []semanticScholarPaper `json:"data"`
 }
 
@@ -50,12 +51,13 @@ type semanticScholarPaper struct {
 	Authors     []struct {
 		Name string `json:"name"`
 	} `json:"authors"`
-	CitationCount int `json:"citationCount"`
+	CitationCount    int      `json:"citationCount"`
+	PublicationTypes []string `json:"publicationTypes"`
 }
 
 // Search 调用 Semantic Scholar Graph API。
 //
-// 403 处理：若已设置 API key，自动降级匿名重试；无 key 时 403 优雅返回空（NFR-REL-02）。
+// 403 处理：若已设置 API key，自动降级匿名重试；再次拒绝或无 key 时报告失败（NFR-REL-02）。
 func (s *SemanticScholarSource) Search(ctx context.Context, query string, opts SearchOptions) ([]model.Paper, error) {
 	papers, status, err := s.doSearch(ctx, query, opts, true)
 	if err != nil {
@@ -63,14 +65,11 @@ func (s *SemanticScholarSource) Search(ctx context.Context, query string, opts S
 	}
 	// 403 + 有 key → 降级匿名重试
 	if status == http.StatusForbidden && s.APIKey != "" {
+		opts.warn("API key 返回 HTTP 403，已尝试匿名查询")
 		papers, status, err = s.doSearch(ctx, query, opts, false)
 		if err != nil {
 			return nil, fmt.Errorf("semantic_scholar search: %w", err)
 		}
-	}
-	// 403 + 无 key → 优雅返回空（共享池限速）
-	if status == http.StatusForbidden {
-		return []model.Paper{}, nil
 	}
 	// 其他非 2xx（429/500 等）→ 报错，归入单源失败记录（与 arxiv/pubmed 行为一致）
 	if status != http.StatusOK {
@@ -108,7 +107,7 @@ func (s *SemanticScholarSource) doSearch(ctx context.Context, query string, opts
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("read body: %w", err)
 	}
-	papers, err := parseSemanticScholarJSON(data)
+	papers, err := parseSemanticScholarJSON(data, opts.Record)
 	if err != nil {
 		return nil, resp.StatusCode, err
 	}
@@ -119,7 +118,7 @@ func (s *SemanticScholarSource) buildURL(query string, opts SearchOptions) (stri
 	q := url.Values{}
 	q.Set("query", query)
 	q.Set("limit", strconv.Itoa(ensureMax(opts.MaxResults, defaultMaxResults)))
-	q.Set("fields", "title,abstract,year,venue,externalIds,authors,citationCount")
+	q.Set("fields", "title,abstract,year,venue,externalIds,authors,citationCount,publicationTypes")
 	if opts.Year != 0 {
 		// S2 年份过滤：YYYY-YYYY 范围（Year 优先于 Since）
 		q.Set("year", fmt.Sprintf("%d-%d", opts.Year, opts.Year))
@@ -127,14 +126,21 @@ func (s *SemanticScholarSource) buildURL(query string, opts SearchOptions) (stri
 		// S2 支持开区间写法：YYYY- 表示 Since 年及以后
 		q.Set("year", fmt.Sprintf("%d-", opts.Since))
 	}
+	opts.recordQuery("native", q)
 	return s.BaseURL + "?" + q.Encode(), nil
 }
 
 // parseSemanticScholarJSON 解析 Graph API 响应为 []Paper。
-func parseSemanticScholarJSON(data []byte) ([]model.Paper, error) {
+func parseSemanticScholarJSON(data []byte, record *model.SourceRecord) ([]model.Paper, error) {
 	var r semanticScholarResponse
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, fmt.Errorf("parse semantic_scholar: %w", err)
+	}
+	if err := r.validate(r.Data == nil && (r.Total == nil || *r.Total != 0)); err != nil {
+		return nil, err
+	}
+	if record != nil {
+		record.UpstreamTotal = r.Total
 	}
 	papers := make([]model.Paper, 0, len(r.Data))
 	for _, sp := range r.Data {
@@ -162,6 +168,7 @@ func parseSemanticScholarJSON(data []byte) ([]model.Paper, error) {
 		if v, ok := sp.ExternalIDs["ArXiv"].(string); ok {
 			p.ArXivID = strings.TrimSpace(v)
 		}
+		classifyScholarVersion(&p, sp.PublicationTypes)
 		if p.DOI != "" {
 			p.URL = "https://doi.org/" + p.DOI
 		} else if sp.PaperID != "" {
@@ -171,6 +178,28 @@ func parseSemanticScholarJSON(data []byte) ([]model.Paper, error) {
 		papers = append(papers, p)
 	}
 	return papers, nil
+}
+
+// classifyScholarVersion 只依据类型、仓储或明确的预印本标识区分版本。
+func classifyScholarVersion(p *model.Paper, kinds []string) {
+	for _, kind := range kinds {
+		if strings.EqualFold(kind, DocTypePreprint) {
+			p.DocType = DocTypePreprint
+		}
+	}
+	switch strings.ToLower(p.Venue) {
+	case "arxiv", "biorxiv", "medrxiv":
+		p.DocType = DocTypePreprint
+	}
+	switch {
+	case strings.HasPrefix(model.NormalizeDOI(p.DOI), "10.48550/arxiv."), p.ArXivID != "" && p.DOI == "" && p.PMID == "":
+		p.DocType = DocTypePreprint
+	case p.DocType != DocTypePreprint:
+		// 聚合记录的 arXiv ID 可能指向另一版本，不用它标识已发表文章。
+		p.ArXivID = ""
+	case p.ArXivID != "" && p.DOI != "":
+		p.PublishedDOI, p.DOI = model.NormalizeDOI(p.DOI), ""
+	}
 }
 
 // semanticScholarAuthorsToModel 将 S2 authors 列表（含 name 字段）转为 []Author。

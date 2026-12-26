@@ -66,43 +66,58 @@ func newFixCmd(cfg *config.Config) *cobra.Command {
 				}
 				content := strings.ReplaceAll(string(data), "\r\n", "\n")
 				fixed, rep := lint.ApplyFixes(content, spec, rules)
-				if rep.Total() == 0 {
+				if rep.Total() == 0 && len(rep.Review) == 0 {
 					continue
 				}
-				files[p] = rep
 				if dry {
-					continue
-				}
-				fixed, err = restoreLineEndings(string(data), fixed)
-				if err != nil {
-					return fmt.Errorf("fix: %s: %w", p, err)
-				}
-				var perm os.FileMode = initFilePerm
-				if info, err := os.Stat(p); err == nil {
-					perm = info.Mode()
-				}
-				if backup {
-					if err := writeBackup(p+".bak", data, perm); err != nil {
-						return fmt.Errorf("fix: 备份 %s 失败，原稿未改动: %w", p, err)
+					before := strings.Split(content, "\n")
+					for i, after := range strings.Split(fixed, "\n") {
+						if before[i] != after {
+							rep.Changes = append(rep.Changes, lint.LineChange{Line: i + 1, Before: before[i], After: after})
+						}
 					}
 				}
-				if err := writeFileAtomic(p, []byte(fixed), perm); err != nil {
-					return fmt.Errorf("fix: 写入 %s 失败: %w", p, err)
+				files[p] = rep
+				if dry || rep.Total() == 0 {
+					continue
+				}
+				if err := writeRevision(p, data, fixed, backup); err != nil {
+					return err
 				}
 			}
-			return printJSON(struct {
-				DryRun bool                      `json:"dryRun,omitempty"`
-				Files  map[string]lint.FixReport `json:"files"` // 被修正的文件 → 规则修正统计
-			}{Files: files, DryRun: dry})
+			return printJSON(map[string]any{
+				"spec": specOrigin(cfg.WorkDir, spec), "lang": spec.Lang, "paperType": spec.PaperType,
+				"files": files, "dryRun": dry,
+			})
 		},
 	}
-	cmd.Flags().Bool("dry-run", false, "只预览各文件的修正统计，不写入")
+	cmd.Flags().Bool("dry-run", false, "预览修正统计、行号和修改前后内容，不写入")
 	cmd.Flags().Bool("backup", false, "写回前备份到同名 .bak 文件，不覆盖已有备份")
 	cmd.Flags().String("lang", configuredLang(cfg), "写作语言 zh|en（默认 LITKIT_LANG；未配置时自动检测）")
 	cmd.Flags().String("type", "", fmt.Sprintf("论文类型 %s（空=从已有 spec 自动检测）", lint.PaperTypesLabel()))
 	cmd.Flags().String("rule", "", "仅修正指定规则（逗号分隔，如 R3.1,R3.2）")
 	cmd.Flags().String("skip", "", "跳过指定规则（逗号分隔）")
 	return cmd
+}
+
+func writeRevision(p string, data []byte, fixed string, backup bool) error {
+	fixed, err := restoreLineEndings(string(data), fixed)
+	if err != nil {
+		return fmt.Errorf("fix: %s: %w", p, err)
+	}
+	var perm os.FileMode = initFilePerm
+	if info, err := os.Stat(p); err == nil {
+		perm = info.Mode()
+	}
+	if backup {
+		if err := writeNewFile(p+".bak", data, perm); err != nil {
+			return fmt.Errorf("fix: 备份 %s 失败，原稿未改动: %w", p, err)
+		}
+	}
+	if err := writeFileAtomic(p, []byte(fixed), perm); err != nil {
+		return fmt.Errorf("fix: 写入 %s 失败: %w", p, err)
+	}
+	return nil
 }
 
 // writeFileAtomic 先写同目录临时文件再重命名替换：中断或磁盘满时原稿保持完整。
@@ -172,7 +187,7 @@ func containsStr(list []string, s string) bool {
 	return false
 }
 
-func writeBackup(path string, data []byte, perm os.FileMode) error {
+func writeNewFile(path string, data []byte, perm os.FileMode) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm.Perm())
 	if err != nil {
 		return err

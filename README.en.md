@@ -8,9 +8,9 @@ An academic writing toolkit for Chinese researchers: cross-source search, standa
 
 litkit is a Go-based paper toolkit (Go 1.26 / cobra / SQLite) with a CLI-only interface, **designed for nursing and clinical medical research** — covering the full workflow from literature search and library management to data statistics and writing. Medical students can use it too; wet-lab basic-science disciplines (e.g., biochemistry) are out of scope. Built for AI agents and command-line users:
 
-- **Cross-source search**: concurrent search + dedup across arxiv / PubMed / bioRxiv / medRxiv / Semantic Scholar / OpenAlex / Crossref / DOAJ; search uses abstracts by default; `crossref`/`doaj` add Chinese-language retrieval.
+- **Cross-source search** queries arXiv, PubMed, Semantic Scholar, OpenAlex, Crossref and DOAJ by default and merges duplicates. Try `-s crossref,doaj` for Chinese-language literature.
 - **Library ingestion**: resolve metadata by DOI / PMID / arXiv / title; `lib add --doi` resolves and stores; local SQLite library management.
-- **Full-text fetch**: by citeKey / DOI — Unpaywall OA first → optional Sci-Hub fallback; PDF saved to disk + full text cached (zero network on re-fetch).
+- **Full-text fetch**: by citeKey / DOI — Unpaywall OA first → optional Sci-Hub fallback; PDF and text cached. Only a matching download from the same library can be reused or removed.
 - **Standards-compliant citations**: CSL rendering (embedded citeproc-js); built-in GB/T 7714—2025 / APA / IEEE, custom `.csl` supported; export BibTeX / RIS / text.
 - **Manuscript typesetting**: resolves `[@citeKey]` placeholders via the selected CSL style; `--preview` produces an independent debug/draft view, `--docx` converts to Word.
 - **Compliance gate**: mechanical rule checks (language / structure / statistics / punctuation / citations / prose / word counts) across three `verify` modes; `fix` auto-corrects the fixable ones.
@@ -29,15 +29,21 @@ litkit is a Go-based paper toolkit (Go 1.26 / cobra / SQLite) with a CLI-only in
 
 Search and import require abstracts by default. `search --keep-no-abstract` displays missing-abstract results without saving those entries. Use `--allow-no-abstract` with `search`, `lib add` or `manuscript` to allow saving them. Only `fetch` retrieves full text. Mark supplied abstracts as `original`, `manual` (default) or `ai` via `abstractSource`. Missing and AI-generated abstracts are excluded from scoring.
 
-Use `search --record query.json` to save a new search record. `verify --strict` returns 1 when manual review is needed. `manuscript --strict` returns 1 without writing files on unresolved references. Global `--json-errors` emits command errors as JSON on stderr.
+Use `search --record query.json` to save each source’s query parameters, window, filter counts and errors alongside the results in a new file. Works with `--no-store`. Check `warnings` and `errors`. Search exits with code 3 on partial failure and 1 if all sources fail.
 
-Use `verify --aggregate` for chapters of one manuscript, in reading order. Run `fix --dry-run` to preview changes and `fix --backup` to save the original before editing. Use `manuscript --clusters` for per-occurrence details. With `--keep-references`, check numbering against the existing bibliography manually. Use `export --keys Aaa,Bbb --strict` to require all requested records.
+`verify --strict` returns 1 when manual review is needed. `manuscript --strict` returns 1 without writing files on unresolved references. Global `--json-errors` emits command errors as JSON on stderr.
+
+Both `verify` and `fix` require a unique project spec. Standalone files can use a built-in preset. Use `--mode chapter` for a single chapter or `verify --aggregate` for chapters in reading order. Check `scope.rules` and `scope.skipped`. An empty rule set, unverified endnotes, low scores and model disagreement require manual review.
+
+Run `fix --dry-run` to compare lines and `fix --backup` to save the original before editing. Ambiguous citations stay in place and appear in `review`. Use `manuscript --clusters` for citation locations and `unresolvedDetails` to find broken or unresolved markers by line and column. With `--keep-references`, check numbering and appendix citations against the existing bibliography.
+
+Use `export --keys Aaa,Bbb --strict` to require all requested records. When combining projects, supply full metadata and resolve key conflicts first. BibTeX and RIS omit manual and AI summaries and abstracts of unknown origin. Check `omittedAbstracts` for the affected entries.
 
 ## Features
 
 | Capability             | Description                                                                                                               |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Cross-source search    | 8 sources, concurrent + dedup;`-s` filter / `-n` per-source count / `--mode tiab\|full` / `--years N` / `--since YEAR` / `-y YEAR` / `--exclude` |
+| Cross-source search    | 6 default sources and 2 optional sources, `-s` filter / `-n` per-source count / `--mode tiab\|full` / `--years N` / `--since YEAR` / `-y YEAR` / `--exclude` |
 | Source list            | `sources` lists the registered search sources and their rate limits                                                       |
 | Metadata lookup        | `metadata doi\|pmid\|arxiv\|title <id>` (query only); `lib add --doi <DOI>` resolve and store                            |
 | Full-text fetch        | `fetch <citeKey\|doi>`: Unpaywall OA → optional Sci-Hub fallback; PDF to disk + full-text cache (zero network on re-fetch)         |
@@ -57,7 +63,7 @@ No single search engine — combine public open sources by role:
 - **Discipline sources**: arxiv (preprints), PubMed (biomedical), bioRxiv / medRxiv (life-science preprints)
 - **Full-text channels**: Unpaywall (OA resolution, needs an email) → Sci-Hub (fallback, use at your own discretion)
 
-All sources provide abstracts (FR-SEARCH-03). Known upstream limitations: Semantic Scholar anonymous rate limiting (429); Sci-Hub mirrors are unstable and may disappear anytime — enabling it is the user's own call.
+The defaults cover three years and five results per source for exploratory searches. Sources may omit abstracts or limit requests. Use `-s biorxiv,medrxiv` to filter recent batches only. Check the published version linked by a preprint’s `publishedDoi` separately before citing it. Sci-Hub is disabled by default. Review access policies before enabling it.
 
 ## Environment Variables
 
@@ -68,9 +74,11 @@ All configuration is read from the `.env` in the current directory (customizable
 | `LITKIT_WORK_DIR`                                  | Working directory (defaults to the current directory; no parent inheritance)                           |
 | `LITKIT_ENV_FILE`                                  | Optional; explicit `.env` path                                                        |
 | `LITKIT_LANG`                                      | Default writing language (zh / en, default zh)                                        |
-| `LITKIT_HTTP_TIMEOUT_MS` / `LITKIT_HTTP_RETRIES` | Optional; per-request timeout (default 15000 ms) / retries on 429 and 5xx (default 2)  |
-| `LITKIT_PROXY_URL`                                 | Optional; explicit proxy (http/https/socks5); when set, all outbound calls (search / metadata / full text / LLM scoring) go through it |
-| `LITKIT_SEMANTIC_SCHOLAR_API_KEY`                  | Optional; raises Semantic Scholar rate limits                                         |
+| `LITKIT_HTTP_TIMEOUT_MS` / `LITKIT_HTTP_RETRIES` | Optional; per-request timeout (default 15000 ms) / retries for GET requests without a body on 429/503 or transient network errors (default 2 per category)  |
+| `LITKIT_PROXY_URL`                                 | Optional proxy for all requests (http/https/socks5/socks5h). Invalid settings block network access and leave local commands available. |
+| `LITKIT_SEMANTIC_SCHOLAR_API_KEY` | Optional Semantic Scholar search key |
+| `LITKIT_PUBMED_API_KEY` / `LITKIT_OPENALEX_API_KEY` | Optional PubMed and OpenAlex keys for search and metadata lookup |
+| `LITKIT_CONTACT_EMAIL` | Optional contact email shared with PubMed, Crossref and OpenAlex for search and metadata lookup |
 | `LITKIT_DEFAULT_MAX_RESULTS` / `LITKIT_DEFAULT_RECENT_YEARS` / `LITKIT_DEFAULT_SEARCH_MODE` / `LITKIT_SEARCH_TIMEOUT_MS` | Optional; search defaults: per-source count (5) / recent years (3) / search mode (tiab) / search timeout |
 | `LITKIT_SEARCH_SOURCES` / `LITKIT_SEARCH_EXCLUDE_SOURCES` | Optional; default source allowlist / exclusions (comma-separated; overridden by explicit `-s`, unknown names warn and are ignored) |
 | `LITKIT_UNPAYWALL_EMAIL`                           | Optional; Unpaywall requires an email (OA channel is skipped without it)              |
@@ -122,9 +130,9 @@ litkit fetch <citeKey>                                 # 4. Fetch full text (Unp
 litkit manuscript draft.md --lang zh                   # 5. Typeset manuscript ([@citeKey] → [1][2])
 litkit manuscript draft.md --preview                   # 5b. Preview copy for human review
 litkit lint init --type empirical --lang zh            # 6. Scaffold writing constraints (for an existing work dir)
-litkit verify chapter1.md --mode draft                 # 6b. Compliance gate
-litkit fix chapter1.md                                 # 6c. Auto-fix fixable rules (in place)
-litkit verify chapter1.md --report citation-refs       # 6d. LLM citation-relevance scoring (needs model credentials)
+litkit verify chapter1.md --mode chapter               # 6b. Check one chapter
+litkit fix chapter1.md --dry-run                       # 6c. Preview changes line by line
+litkit verify draft.md --report citation-refs          # 6d. LLM citation-relevance scoring (needs model credentials)
 ```
 
 ## Interface & Documentation

@@ -47,7 +47,7 @@ const semanticScholarSample = `{
 }`
 
 func TestSemanticScholarSource_AnonymousFallbackErrors(t *testing.T) {
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable} {
+	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("x-api-key") != "" {
@@ -68,7 +68,7 @@ func TestSemanticScholarSource_AnonymousFallbackErrors(t *testing.T) {
 }
 
 func TestParseSemanticScholarJSON(t *testing.T) {
-	papers, err := parseSemanticScholarJSON([]byte(semanticScholarSample))
+	papers, err := parseSemanticScholarJSON([]byte(semanticScholarSample), nil)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestParseSemanticScholarJSON(t *testing.T) {
 	if p1.PMID != "12345678" {
 		t.Errorf("PMID：got %q", p1.PMID)
 	}
-	if p1.ArXivID != "1706.03762" {
+	if p1.ArXivID != "" {
 		t.Errorf("ArXivID：got %q", p1.ArXivID)
 	}
 	if p1.Year != 2017 {
@@ -229,8 +229,8 @@ func TestSemanticScholarSource_Search_403WithKeyRetriesAnonymous(t *testing.T) {
 	}
 }
 
-func TestSemanticScholarSource_Search_403WithoutKeyReturnsEmpty(t *testing.T) {
-	// 无 key 时 403 应优雅返回空（NFR-REL-02），不报错中断
+func TestSemanticScholarSource_Search_403WithoutKeyReturnsError(t *testing.T) {
+	// 无 key 时 403 须进入 errors，不能误报零命中。
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
@@ -240,8 +240,8 @@ func TestSemanticScholarSource_Search_403WithoutKeyReturnsEmpty(t *testing.T) {
 	src.BaseURL = srv.URL + "/search"
 
 	papers, err := src.Search(context.Background(), "x", SearchOptions{MaxResults: 5})
-	if err != nil {
-		t.Fatalf("无 key 403 应优雅返回空，不应报错： %v", err)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("无 key 403 应报告状态： %v", err)
 	}
 	if len(papers) != 0 {
 		t.Fatalf("应返回 0 篇，got %d", len(papers))

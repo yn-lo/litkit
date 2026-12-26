@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,10 +19,11 @@ import (
 
 // exportOutput 导出结果。
 type exportOutput struct {
-	Missing []string `json:"missing,omitempty"`
-	Format  string   `json:"format"`
-	Count   int      `json:"count"`
-	Content string   `json:"content"`
+	OmittedAbstracts []core.OmittedAbstract `json:"omittedAbstracts,omitempty"`
+	Missing          []string               `json:"missing,omitempty"`
+	Format           string                 `json:"format"`
+	Count            int                    `json:"count"`
+	Content          string                 `json:"content"`
 }
 
 // newExportCmd 构造 `litkit export [papers.json | -] [--keys | --all]`。
@@ -77,7 +79,11 @@ text 格式由 CSL 引擎渲染（默认取项目 citation.style，无项目时 
 					return err
 				}
 			}
-			return printJSON(exportOutput{Format: format, Missing: missing, Count: len(papers), Content: content})
+			out := exportOutput{Format: format, Missing: missing, Count: len(papers), Content: content}
+			if format != "text" {
+				out.OmittedAbstracts = core.OmittedAbstracts(papers)
+			}
+			return printJSON(out)
 		},
 	}
 	cmd.Flags().String("type", "", "选择文本导出的项目论文类型")
@@ -158,24 +164,31 @@ func readPapersFile(d *deps, path string) ([]model.Paper, error) {
 		}
 		papers = append(papers, p)
 	}
-	return dedupPapers(papers), nil
+	return dedupPapers(papers)
 }
 
-// dedupPapers 按 citeKey 去重（不区分大小写，保留首次出现），空 citeKey 不参与去重。
-// BibTeX 批量渲染另行保证键唯一，因此无 citeKey 的文献仍应保留。
-func dedupPapers(ps []model.Paper) []model.Paper {
-	seen := make(map[string]bool, len(ps))
+// dedupPapers 文件可能来自多个项目，只有同键同记录可合并；键冲突时须由用户消歧。
+func dedupPapers(ps []model.Paper) ([]model.Paper, error) {
+	seen := make(map[string]int, len(ps))
 	out := make([]model.Paper, 0, len(ps))
-	for _, p := range ps {
+	for i, p := range ps {
 		key := strings.ToLower(strings.TrimSpace(p.CiteKey))
-		if key == "" || !seen[key] {
-			if key != "" {
-				seen[key] = true
+		if key != "" {
+			if j, ok := seen[key]; ok {
+				prev := ps[j]
+				prev.CiteKey = p.CiteKey
+				prev.NormalizeIdentifiers()
+				p.NormalizeIdentifiers()
+				if !reflect.DeepEqual(prev, p) {
+					return nil, &paramError{msg: fmt.Sprintf("export: 第 %d、%d 条的 citeKey %q 冲突，请核对文献并分别提供唯一键或移除跨库短键", j+1, i+1, p.CiteKey)}
+				}
+				continue
 			}
-			out = append(out, p)
+			seen[key] = i
 		}
+		out = append(out, p)
 	}
-	return out
+	return out, nil
 }
 
 func completeSummary(d *deps, p model.Paper, first string) (model.Paper, error) {
@@ -190,7 +203,12 @@ func completeSummary(d *deps, p model.Paper, first string) (model.Paper, error) 
 	if err != nil {
 		return model.Paper{}, err
 	}
-	if full == nil || full.Title != p.Title || full.FirstAuthor() != first || full.Year != p.Year || full.Abstract != p.Abstract || full.Venue != p.Venue || (p.DOI != "" && model.NormalizeDOI(p.DOI) != full.DOI) {
+	if full == nil || full.Title != p.Title || full.FirstAuthor() != first || full.Year != p.Year ||
+		full.Abstract != p.Abstract || full.Venue != p.Venue ||
+		(p.DOI != "" && model.NormalizeDOI(p.DOI) != full.DOI) ||
+		(p.DocType != "" && p.DocType != full.DocType) ||
+		(p.PublishedDOI != "" && model.NormalizeDOI(p.PublishedDOI) != model.NormalizeDOI(full.PublishedDOI)) ||
+		(p.AbstractSource != "" && p.AbstractSource != full.AbstractSource) {
 		return model.Paper{}, &paramError{msg: fmt.Sprintf("export: %s 与当前文献库不匹配，请提供原项目 --full 输出", p.CiteKey)}
 	}
 	return *full, nil

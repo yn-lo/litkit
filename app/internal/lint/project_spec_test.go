@@ -49,7 +49,7 @@ func TestSpecLevelsAndEndnotes(t *testing.T) {
 	}
 	opts := zhDraft()
 	opts.Only = []string{"R7.2"}
-	for level, want := range map[string]string{"warning": "manual_review", "off": "pass", "error": "fix_and_rerun"} {
+	for level, want := range map[string]string{"warning": "manual_review", "off": "manual_review", "error": "fix_and_rerun"} {
 		s.RuleLevels = map[string]string{"R7.2": level}
 		r, err := RunFiles([]string{path}, s, opts)
 		if err != nil || r.ExitHint != want {
@@ -108,5 +108,45 @@ func TestWorkflowProtectedText(t *testing.T) {
 	input := front + "group=0.5，CRP=0.5，测得p=.05。" + tail
 	if out, _ := ApplyFixes(input, DefaultSpec(), FixableRules()); out != strings.Replace(input, "p=.05", "P=0.050", 1) {
 		t.Errorf("changed protected content: %s", out)
+	}
+}
+
+func TestVerificationScopeAndMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		mode             Mode
+		text, rule, hint string
+	}{
+		{ModeDraft, "存在[待引证]。", "R5.2", exitManualReview},
+		{ModeFinal, "存在[待引证]。", "R5.2", exitFixAndRerun},
+		{ModeChapter, "# 3 结果\n结果如下。", "", exitPass},
+		{ModeFinal, "|项|[TODO]|", "R5.4", exitFixAndRerun},
+		{ModeFinal, "|项|[TBD]|", "R5.4", exitFixAndRerun},
+		{ModeFinal, "|项|〔　〕|", "R10.4", exitManualReview},
+		{ModeFinal, "|项|【核实】|", "R9.1", exitFixAndRerun},
+		{ModeFinal, "|项|`[TODO]`|", "R5.4", exitPass},
+	} {
+		opts := Options{Mode: tc.mode, Lang: LangZH}
+		if tc.rule != "" {
+			opts.Only = []string{tc.rule}
+		}
+		r, err := RunFiles([]string{mustParse(t, tc.text).Path}, DefaultSpec(), opts)
+		if err != nil || r.ExitHint != tc.hint {
+			t.Errorf("%q rule %s: %+v, %v", tc.text, tc.rule, r, err)
+		}
+	}
+}
+
+func TestProposalEndnoteChecks(t *testing.T) {
+	opts := proposalDraft()
+	opts.Only = []string{"R10.3"}
+	for _, tc := range []struct{ entries, hint string }{
+		{"", exitFixAndRerun}, {"[1] 甲\n[3] 乙", exitFixAndRerun}, {"[1] 甲\n[1] 乙", exitFixAndRerun},
+		{"[1] 甲\n[2] 甲", exitFixAndRerun}, {"[1] 甲\n[2] 乙", exitManualReview},
+	} {
+		p := mustParse(t, "# 立项依据\n正文。\n# 主要参考文献\n"+tc.entries)
+		r, err := RunFiles([]string{p.Path}, SpecForType(PaperTypeProposal, LangZH), opts)
+		if err != nil || r.ExitHint != tc.hint {
+			t.Errorf("%q: %+v, %v", tc.entries, r, err)
+		}
 	}
 }

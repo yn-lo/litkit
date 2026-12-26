@@ -101,7 +101,7 @@ func TestRound2_MissingScoreMustFail(t *testing.T) {
 }
 
 func TestRound2_BibTextUnbalancedBrace(t *testing.T) {
-	got := FormatBibTeX(model.Paper{CiteKey: "AAA", Title: "Study {BRCA1", Abstract: "Study } result", DocType: model.DocTypeArticle})
+	got := FormatBibTeX(model.Paper{CiteKey: "AAA", Title: "Study {BRCA1", Abstract: "Study } result", AbstractSource: "original", DocType: model.DocTypeArticle})
 	if !strings.Contains(got, `title = {Study \textbraceleft{}BRCA1}`) || !strings.Contains(got, `abstract = {Study \textbraceright{} result}`) {
 		t.Fatalf("unescaped braces in BibTeX:\n%s", got)
 	}

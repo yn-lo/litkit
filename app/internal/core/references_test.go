@@ -11,17 +11,18 @@ import (
 // sampleJournal 一篇典型期刊论文（英文）。
 func sampleJournal() model.Paper {
 	return model.Paper{
-		CiteKey:  "Vaswani2017",
-		Title:    "Attention Is All You Need",
-		Authors:  []model.Author{{Given: "Ashish", Family: "Vaswani"}, {Given: "Noam", Family: "Shazeer"}, {Given: "Niki", Family: "Parmar"}, {Given: "Jakob", Family: "Uszkoreit"}, {Given: "Llion", Family: "Jones"}},
-		Abstract: "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks.",
-		Year:     2017,
-		Venue:    "Advances in Neural Information Processing Systems",
-		DOI:      "10.5555/3295222.3295349",
-		URL:      "https://proceedings.neurips.cc/paper/2017",
-		DocType:  "article",
-		Volume:   "30",
-		Pages:    "5998-6008",
+		CiteKey:        "Vaswani2017",
+		Title:          "Attention Is All You Need",
+		Authors:        []model.Author{{Given: "Ashish", Family: "Vaswani"}, {Given: "Noam", Family: "Shazeer"}, {Given: "Niki", Family: "Parmar"}, {Given: "Jakob", Family: "Uszkoreit"}, {Given: "Llion", Family: "Jones"}},
+		AbstractSource: "original",
+		Abstract:       "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks.",
+		Year:           2017,
+		Venue:          "Advances in Neural Information Processing Systems",
+		DOI:            "10.5555/3295222.3295349",
+		URL:            "https://proceedings.neurips.cc/paper/2017",
+		DocType:        "article",
+		Volume:         "30",
+		Pages:          "5998-6008",
 	}
 }
 
@@ -264,5 +265,35 @@ func TestRISFromPapers_Batch(t *testing.T) {
 	}
 	if !strings.Contains(got, "TY  - PREP") {
 		t.Errorf("preprint 应映射 PREP：\n%s", got)
+	}
+}
+
+func TestReferenceExchangePreservesProvenance(t *testing.T) {
+	for _, source := range []string{"original", "pubmed", "ai", "manual", "unknown", ""} {
+		p := model.Paper{Title: "Study", Abstract: "Evidence", AbstractSource: source}
+		want := source == "original" || source == "pubmed"
+		for _, got := range []string{FormatRIS(p), FormatBibTeX(p)} {
+			if !strings.Contains(got, "Study") || strings.Contains(got, "Evidence") != want {
+				t.Errorf("摘要来源 %q: %s", source, got)
+			}
+		}
+	}
+}
+
+func TestRenderReferenceListWithoutKeysKeepsDistinctAuthors(t *testing.T) {
+	ps := []model.Paper{
+		{Title: "Study", Authors: []model.Author{{Family: "Green"}}, Year: 2020},
+		{Title: "Study", Authors: []model.Author{{Family: "White"}}, Year: 2019},
+	}
+	for _, withID := range []bool{false, true} {
+		if withID {
+			for i := range ps {
+				ps[i].ID = ps[i].ComputeID()
+			}
+		}
+		got, err := RenderReferenceList(ps, mustStyle(t, "en", "apa"))
+		if err != nil || !strings.Contains(got, "Green") || !strings.Contains(got, "White") {
+			t.Errorf("同题异著录: %s %v", got, err)
+		}
 	}
 }

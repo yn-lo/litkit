@@ -116,9 +116,11 @@ const crossrefSearchMismatchSample = `{
   }
 }`
 
-// newMetadataFetcher 构造测试用反查器（短超时，指向真实 base，各测试覆盖对应字段）。
+// newMetadataFetcher 构造测试用反查器（默认禁用外部地址，各测试显式注入本地模拟服务）。
 func newMetadataFetcher() *MetadataFetcher {
-	return NewMetadataFetcher(httpclient.New(httpclient.Options{TimeoutMS: 5000}))
+	f := NewMetadataFetcher(httpclient.New(httpclient.Options{TimeoutMS: 5000}))
+	f.CrossrefBase, f.EutilsBase, f.ArxivBase, f.OpenAlexBase = "", "", "", ""
+	return f
 }
 
 func TestMetadataFetch_DOI(t *testing.T) {
@@ -152,7 +154,7 @@ func TestMetadataFetch_DOI(t *testing.T) {
 		t.Errorf("Authors[0]：got %+v", p.Authors[0])
 	}
 	// abstract 的 JATS XML 标签应被剥除
-	if p.Abstract != "We review graph neural networks.Methods and applications." {
+	if p.Abstract != "We review graph neural networks.\nMethods and applications." {
 		t.Errorf("Abstract（应去 XML 标签）：got %q", p.Abstract)
 	}
 	if p.Year != 2020 {
@@ -294,11 +296,11 @@ func TestMetadataFetch_Arxiv(t *testing.T) {
 	if p.Authors[0] != (model.Author{Given: "Vaswani", Family: "Ashish"}) {
 		t.Errorf("Authors[0]：got %+v", p.Authors[0])
 	}
-	if p.Venue != "NeurIPS 2017" {
-		t.Errorf("Venue（journal_ref）：got %q", p.Venue)
+	if p.Venue != "arXiv" {
+		t.Errorf("Venue：got %q", p.Venue)
 	}
-	if p.DOI != "10.5555/123" {
-		t.Errorf("DOI（arxiv:doi）：got %q", p.DOI)
+	if p.PublishedDOI != "10.5555/123" || p.DOI != "" {
+		t.Errorf("arxiv:doi 仅关联正式版：%+v", p)
 	}
 	if p.DocType != "preprint" {
 		t.Errorf("DocType：got %q", p.DocType)
@@ -578,8 +580,14 @@ func TestMetadataIdentity(t *testing.T) {
 			if p == nil && tc.want != "" {
 				t.Fatalf("missing %s", tc.want)
 			}
-			if p != nil && (tc.want == "" || p.DOI != tc.want) {
-				t.Fatalf("got %q (%s), want %q", p.Title, p.DOI, tc.want)
+			if p != nil {
+				got := p.DOI
+				if tc.kind == "arxiv" {
+					got = p.PublishedDOI
+				}
+				if tc.want == "" || got != tc.want {
+					t.Fatalf("got %q (%s), want %q", p.Title, got, tc.want)
+				}
 			}
 		})
 	}

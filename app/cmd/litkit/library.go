@@ -139,7 +139,7 @@ DOI 反查摘要缺失时自动回落 OpenAlex 补齐（Crossref 常不上传摘
 	cmd.Flags().String("doi", "", "按 DOI 反查 CrossRef 并入库（与 <metadata.json> 二选一）")
 	cmd.Flags().String("pmid", "", "按 PMID 反查 PubMed 并入库（含摘要）")
 	cmd.Flags().String("arxiv", "", "按 arXiv ID 反查并入库")
-	cmd.Flags().Bool("replace-metadata", false, "手动导入时允许用 AI 摘要、较短作者列表覆盖原数据")
+	cmd.Flags().Bool("replace-metadata", false, "手动导入时允许用人工概述、AI 摘要、较短作者列表覆盖原数据")
 	cmd.Flags().Bool("require-abstract", true, "摘要缺失时拒绝入库")
 	cmd.Flags().Bool("allow-no-abstract", false, "显式允许录入无摘要文献，不参与摘要评分")
 	return cmd
@@ -316,7 +316,7 @@ func newLibListCmd(d *deps) *cobra.Command {
 func newLibSearchCmd(d *deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "search <keyword>",
-		Short: "本地库关键词检索（标题/作者/摘要，FR-LIB-04；默认精简视图）",
+		Short: "本地库关键词检索（标题/作者/摘要/DOI/PMID/arXiv ID，FR-LIB-04；默认精简视图）",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			st, err := d.OpenStore()
@@ -362,16 +362,29 @@ func newLibRmCmd(d *deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			var stamp string
+			if paper != nil {
+				stamp, err = st.PDFStamp(paper.CiteKey)
+				if err != nil {
+					return err
+				}
+				refs, err := st.GetRefsByCiteKey(paper.CiteKey)
+				if err != nil {
+					return err
+				}
+				if len(refs) > 0 {
+					fmt.Fprintf(os.Stderr, "litkit: 将删除 %s 及其 %d 处已索引引用，请核对原稿\n", paper.CiteKey, len(refs))
+				}
+			}
 			removed, err := st.Forget(args[0])
 			if err != nil {
 				return err
 			}
 			pdfRemoved := false
 			if removed && paper != nil && cfg != nil {
-				if path := core.PDFPath(cfg.DownloadDir(), paper.CiteKey); path != "" {
-					if err := os.Remove(path); err == nil {
-						pdfRemoved = true
-					}
+				pdfRemoved, err = core.RemoveOwnedPDF(cfg.DownloadDir(), st.Path(), paper, stamp)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "litkit: PDF 未清理: %v\n", err)
 				}
 			}
 			return printJSON(struct {

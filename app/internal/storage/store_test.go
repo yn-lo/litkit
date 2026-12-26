@@ -2,6 +2,7 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1159,5 +1160,71 @@ func TestWorkflowLegacyDOI(t *testing.T) {
 	}
 	if _, err = s.GetByDOI("10.1/legacy"); err == nil {
 		t.Error("ambiguous legacy DOI")
+	}
+}
+
+func TestEvidenceIdentity(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		for _, identifiers := range []bool{false, true} {
+			s := newTestStore(t)
+			a, b := paper("Editorial", "", "Smith"), paper("Editorial", "", "Smith")
+			a.Year, a.Venue, a.Abstract = 2018, "Journal A", "old"
+			b.Year, b.Venue, b.Abstract = 2025, "Journal B", "new"
+			if identifiers {
+				a.PMID, b.DOI = "13", "10.1/abcd"
+			}
+			if reverse {
+				a, b = b, a
+			}
+			ka, _, err := s.UpsertPaper(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kb, added, err := s.UpsertPaper(b)
+			if err != nil || !added || ka == kb {
+				t.Errorf("identity collision %q %q %v", ka, kb, err)
+				continue
+			}
+			if k, added, err := s.UpsertPaper(a); err != nil || added || k != ka {
+				t.Errorf("unstable key %s %v", k, err)
+			}
+		}
+	}
+}
+
+func TestProvenanceAndLookup(t *testing.T) {
+	s := newTestStore(t)
+	p := paper("T", "10.1/x")
+	p.PMID, p.AbstractSource = "98765", "pubmed"
+	k, _, err := s.UpsertPaper(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := p
+	q.Abstract, q.AbstractSource = "summary", "manual"
+	if _, _, err = s.UpsertPaper(q); err != nil {
+		t.Fatal(err)
+	}
+	found, _, err := s.GetByCiteKeys([]string{strings.ToUpper(k), strings.ToLower(k)})
+	if err != nil || len(found) != 1 || found[0].Abstract != p.Abstract || found[0].AbstractSource != "pubmed" {
+		t.Errorf("unexpected records %+v %v", found, err)
+	}
+	for _, q := range []string{"https://doi.org/10.1/X", "10.1/x", "98765", "PMID:98765"} {
+		ps, err := s.SearchLocal(q, 1, 0)
+		if err != nil || len(ps) != 1 || ps[0].CiteKey != k {
+			t.Errorf("lookup %s %+v %v", q, ps, err)
+		}
+	}
+	q = p
+	q.DocType = model.DocTypePreprint
+	if _, _, err := s.UpsertPaper(q); !errors.Is(err, ErrIdentityConflict) {
+		t.Errorf("mixed versions %v", err)
+	}
+	if _, err = s.Forget(k); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err = s.db.QueryRow("SELECT COUNT(*) FROM retired_cite_keys WHERE cite_key=?", strings.ToLower(k)).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("key not retired: %d %v", n, err)
 	}
 }

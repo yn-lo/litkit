@@ -61,8 +61,8 @@ func TestLibGetCmd_noArgsFails(t *testing.T) {
 	}
 }
 
-// TestLibRmCmd_removesDownloadedPDF lib rm 应同时清理该论文已落盘的 PDF（避免孤儿产物）。
-func TestLibRmCmd_removesDownloadedPDF(t *testing.T) {
+// 同名 PDF 没有 fetch 归属记录，删除文献不得删除文件。
+func TestLibRmCmd_preservesUnownedPDF(t *testing.T) {
 	s := newTestStoreCmd(t)
 	dir := t.TempDir()
 	meta := filepath.Join(dir, "paper.json")
@@ -102,11 +102,11 @@ func TestLibRmCmd_removesDownloadedPDF(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("解析输出: %v\n输出: %s", err, out)
 	}
-	if !got.Removed || !got.PDFRemoved {
-		t.Errorf("应删除条目与 PDF：%+v（输出 %s）", got, out)
+	if !got.Removed || got.PDFRemoved {
+		t.Errorf("应只删除条目：%+v（输出 %s）", got, out)
 	}
-	if _, err := os.Stat(pdf); !os.IsNotExist(err) {
-		t.Errorf("PDF 应被删除，stat err=%v", err)
+	if _, err := os.Stat(pdf); err != nil {
+		t.Errorf("PDF 应保留，stat err=%v", err)
 	}
 	if p, _ := s.GetByCiteKey(paper.CiteKey); p != nil {
 		t.Error("条目应已从库中删除")
@@ -129,4 +129,12 @@ func captureStdout(t *testing.T, fn func()) string {
 		t.Fatalf("read: %v", err)
 	}
 	return buf.String()
+}
+
+func TestExclusiveSearchFlagsExitCode(t *testing.T) {
+	cmd := newRootCmd(&deps{cfg: &config.Config{}})
+	cmd.SetArgs([]string{"search", "term", "--allow-no-abstract", "--keep-no-abstract"})
+	if err := cmd.Execute(); exitCodeOf(err) != 2 {
+		t.Fatalf("expected argument error, got %v", err)
+	}
 }

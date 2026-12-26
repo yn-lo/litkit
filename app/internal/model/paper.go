@@ -137,6 +137,7 @@ func NormalizeDOI(s string) string {
 // NormalizeIdentifiers 清理各入口的文献标识符。
 func (p *Paper) NormalizeIdentifiers() {
 	p.DOI = NormalizeDOI(p.DOI)
+	p.PublishedDOI = NormalizeDOI(p.PublishedDOI)
 	p.PMID = strings.TrimSpace(p.PMID)
 	p.ArXivID = strings.TrimSpace(p.ArXivID)
 }
@@ -169,5 +170,68 @@ func (p Paper) CompatibleAuthor(other Paper) bool {
 
 // ConflictingMetadata 避免同一标识符下题名和作者同时变化时静默覆盖。
 func (p Paper) ConflictingMetadata(other Paper, sameTitle bool) bool {
-	return !sameTitle && p.Title != "" && other.Title != "" && !p.CompatibleAuthor(other)
+	return p.VersionConflict(other) || !sameTitle && p.Title != "" && other.Title != "" && !p.CompatibleAuthor(other)
+}
+
+// HasOriginalAbstract 只将明确声明的原文和已接入学术源提供的摘要用于原文交换。
+func (p Paper) HasOriginalAbstract() bool {
+	switch strings.ToLower(strings.TrimSpace(p.AbstractSource)) {
+	case "original", "pubmed", "crossref", "openalex", "semantic_scholar", "doaj", "arxiv", "medrxiv", "biorxiv":
+		return p.HasAbstract()
+	}
+	return false
+}
+
+// PreserveAbstract 防止人工概述或 AI 摘要覆盖已知原文，或将已有非 AI 摘要降级为 AI 摘要。
+func (p Paper) PreserveAbstract(incoming Paper) bool {
+	return p.HasAbstract() && incoming.HasAbstract() && !incoming.HasOriginalAbstract() &&
+		(p.HasOriginalAbstract() || (!strings.EqualFold(p.AbstractSource, "ai") && strings.EqualFold(incoming.AbstractSource, "ai")))
+}
+
+// VersionConflict 检查版本差异，包括旧库把关联的期刊 DOI 当主标识的预印本。
+func (p Paper) VersionConflict(other Paper) bool {
+	preprint := func(a Paper) bool {
+		return strings.EqualFold(a.DocType, DocTypePreprint) || a.ArXivID != "" || a.PublishedDOI != "" || a.Source == "arxiv"
+	}
+	if preprint(p) != preprint(other) {
+		return true
+	}
+	if p.PublishedDOI != "" && other.PublishedDOI != "" && NormalizeDOI(p.PublishedDOI) != NormalizeDOI(other.PublishedDOI) {
+		return true
+	}
+	if p.DOI != "" && p.DOI == other.PublishedDOI || other.DOI != "" && other.DOI == p.PublishedDOI {
+		return true
+	}
+	a, b := p.arxivVersion(), other.arxivVersion()
+	return a != "" && b != "" && a != b
+}
+
+func (p Paper) arxivVersion() string {
+	if p.ArXivID == "" {
+		return ""
+	}
+	path, _, _ := strings.Cut(p.URL, "?")
+	path, _, _ = strings.Cut(path, "#")
+	_, v, ok := strings.Cut(path, "/"+p.ArXivID+"v")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSuffix(v, ".pdf")
+}
+
+// CorroboratesTitle 用于题名相同、没有共同强标识符的候选。题名哈希本身不能证明身份。
+func (p Paper) CorroboratesTitle(other Paper) bool {
+	if p.VersionConflict(other) || !p.CompatibleAuthor(other) || (p.Year != 0 && other.Year != 0 && p.Year != other.Year) {
+		return false
+	}
+	normalize := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+	for _, pair := range [][2]string{{p.Venue, other.Venue}, {p.Volume, other.Volume}, {p.Number, other.Number}, {p.Pages, other.Pages}} {
+		if pair[0] != "" && pair[1] != "" && normalize(pair[0]) != normalize(pair[1]) {
+			return false
+		}
+	}
+	if p.HasAbstract() && other.HasAbstract() {
+		return normalize(p.Abstract) == normalize(other.Abstract)
+	}
+	return p.AuthorSignature() != "" && other.AuthorSignature() != "" && p.Year > 0 && p.Year == other.Year && normalize(p.Venue) != "" && normalize(p.Venue) == normalize(other.Venue)
 }

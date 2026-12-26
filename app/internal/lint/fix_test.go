@@ -283,3 +283,45 @@ func TestFix_BOMPreserved(t *testing.T) {
 		t.Errorf("标题行规则应生效，got %v", rep.Applied)
 	}
 }
+
+func TestFixPreservesStudyAndAnchors(t *testing.T) {
+	for input, want := range map[string]string{
+		"# 3:1随机分配研究，时间 08:30，比例 1 ： 2":      "# 3:1随机分配研究，时间 08:30，比例 1 ： 2",
+		"## 2.2 参照方案 [@doi:10.1111/abc.123]": "## 2.2 参照方案 [@doi:10.1111/abc.123]",
+		"研究,见[@title:病例,结果(P=.04)]。":         "研究，见[@title:病例,结果(P=.04)]。",
+		"甲未见差异。[@abc]报告存在差异。":                "甲未见差异。[@abc]报告存在差异。",
+		"甲未见差异。[@abc]\n报告存在差异。":              "甲未见差异。[@abc]\n报告存在差异。",
+		"结论。[@abc] [@xyz]":                   "结论[@abc] [@xyz]。",
+		"结论。[@abc] [@xyz]后有正文。":              "结论。[@abc] [@xyz]后有正文。",
+	} {
+		out, _ := fixContent(input)
+		if out != want {
+			t.Errorf("%q → %q, want %q", input, out, want)
+		}
+		if next, rep := fixContent(out); next != out || rep.Total() > 0 {
+			t.Errorf("non-idempotent fix: %q → %q", out, next)
+		}
+	}
+	r := runContent(t, "甲未见差异。[@abc]报告存在差异。", DefaultSpec(), zhDraft())
+	if v := violationsOf(r, "R6.1"); len(v) != 1 || v[0].Fixable || v[0].Level != LevelWarning {
+		t.Errorf("ambiguous citation needs review: %+v", v)
+	}
+}
+
+func TestFixQuantitativeIdentifiers(t *testing.T) {
+	for _, input := range []string{
+		"# 1:2 随机分组 13:45 PMID: 12345，DOI: 10.1111/a.b",
+		"doi:10.1111/10-16%abc，[@pmid:123]。",
+		"# 标题 [@title:方法：结果] [@arxiv:1234.12345]",
+		"甲。[@x]乙。[@y]",
+	} {
+		out, _ := fixContent(input)
+		if out != input {
+			t.Errorf("changed %q to %q", input, out)
+		}
+	}
+	out, _ := fixContent("# 标题!\n# 方案。。\n")
+	if next, _ := fixContent(out); next != out {
+		t.Errorf("non-idempotent %q → %q", out, next)
+	}
+}

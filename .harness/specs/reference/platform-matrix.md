@@ -14,7 +14,7 @@ owner: litkit-core
 |---|:---:|---|---|---|
 | pubmed | 是 | 普通词走题名、摘要与关键词。原生语法或 full 提交原查询，ESearch 后用 EFetch 取详情 | 出版日期 | 源端加 hasabstract |
 | openalex | 是 | tiab 用 title_and_abstract.search，含逗号或 full 用 search | 出版年份或起始日期 | 源端加 has_abstract |
-| semantic_scholar | 是 | Graph 关键词查询，两档相同。带 key 遇 403 尝试匿名一次，最终 403 当前可能误报为空 | 年份区间 | 取回后过滤 |
+| semantic_scholar | 是 | Graph 关键词查询，两档相同。带 key 遇 403 尝试匿名一次，最终 403 记录为失败 | 年份区间 | 取回后过滤 |
 | crossref | 是 | 题录检索，两档相同，兼作 DOI、题名反查与中文补充 | 出版日期 | 源端加 has-abstract |
 | doaj | 是 | OA 期刊文章查询，两档相同，可作中文补充 | bibjson.year | 取回后过滤 |
 | arxiv | 是 | 预印本。tiab 用 ti、abs，full 用 all | 提交日期 | 取回后过滤 |
@@ -22,9 +22,9 @@ owner: litkit-core
 | medrxiv | 否 | 同上，仅查近期批次，不能说明历史文献有无命中 | 取回后过滤 | 取回后过滤 |
 
 - 八个适配器均声明 `hasAbstract=true`，个别记录仍可能缺摘要。默认合并后复查摘要。限定年份时按返回的著录年份再过滤，未知年排除。源端已过滤或窗口外的条目不计入 `filteredNoAbstract`。
-- `enabled` 表示当前项目未传 `-s` 时的选择，考虑白名单与排除列表。`-s` 覆盖两者。关闭专用医学预印本源后，arXiv 与聚合源仍可能返回预印本。当前类型识别有缺口，选文须核对具体版本。
+- `enabled` 表示当前项目未传 `-s` 时的选择，考虑白名单与排除列表。`-s` 覆盖两者。关闭专用医学预印本源后，arXiv 与聚合源仍可能返回预印本。按记录核对类型和关联的 `publishedDoi`，上游可能未标明版本。
 - `--mode full` 只改变部分请求的查询字段，`--full` 改变输出详细程度。只有 `fetch` 尝试获取全文。
-- 现有配置可向检索接口提供 PubMed、Semantic Scholar 的可选 key。[OpenAlex 官方说明](https://help.openalex.org/api/authentication/)区分匿名基础查询和需 key 的能力。当前客户端未接入 OpenAlex key 或统一联系邮箱。
+- 检索支持 PubMed、Semantic Scholar、OpenAlex 的可选 key。[OpenAlex 官方说明](https://help.openalex.org/api/authentication/)区分匿名基础查询和需 key 的能力。`LITKIT_OPENALEX_API_KEY` 用于检索和 DOI 摘要补全。`LITKIT_CONTACT_EMAIL` 仅供 PubMed、Crossref 和 OpenAlex 联系。
 
 ## 反查与全文获取
 

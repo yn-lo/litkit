@@ -60,6 +60,9 @@ func (c *Client) WithSSRFProtection(allowedPrivateHosts ...string) *Client {
 }
 
 func (c *Client) withSSRFProtection(allowedPrivateHosts []string, resolver hostResolver) *Client {
+	if _, blocked := c.http.Transport.(blockedTransport); blocked {
+		return c
+	}
 	allowed := make(map[string]bool, len(allowedPrivateHosts))
 	for _, host := range allowedPrivateHosts {
 		if host = canonicalHost(host); host != "" {

@@ -141,6 +141,7 @@ AI 应读取 JSON 中 exitHint 字段决定下一步动作。`,
 			} else if store != nil && lint.IndexCitations(spec, opts) {
 				indexReferences(cmd.Context(), args, store, cfg, spec, nil, nil)
 			}
+			report.Scope.Spec = specOrigin(cfg.WorkDir, spec)
 			checkCoverage(&report, strict)
 
 			maybeWriteVerifyReport(mdPath, &report, spec, mode)
@@ -248,8 +249,7 @@ func loadScoringEngine(store *storage.Store, cfg *config.Config) (*core.ScorerEn
 	timeout := time.Duration(cfg.LLMTimeoutMS) * time.Millisecond
 	proxy, perr := httpclient.ParseProxyURL(cfg.ProxyURL)
 	if perr != nil {
-		fmt.Fprintf(os.Stderr, "litkit: LITKIT_PROXY_URL 无效，忽略代理: %v\n", perr)
-		proxy = nil
+		fmt.Fprintln(os.Stderr, "litkit: 代理配置无效，已停用网络请求")
 	}
 	engine := core.NewScorerEngine(store, vm, cfg.LLMCredentials, timeout, proxy)
 	if engine.IsDisabled() {
@@ -275,10 +275,7 @@ func indexReferences(ctx context.Context, paths []string, store *storage.Store, 
 		}
 
 		// 提取引用句
-		src = src.CitationSource()
-		body := strings.Join(src.Body, "\n")
-		lineNos := src.BodyLineNumbers()
-		refs := core.ExtractCiteSentences(body)
+		refs := core.ExtractCiteSentences(strings.Join(src.Lines, "\n"))
 		cr.Total += len(refs)
 		// 先解析有效引用，再事务内替换；空集合也必须清掉旧关系。
 		rel := relativePath(p, cfg.WorkDir)
@@ -315,7 +312,7 @@ func indexReferences(ctx context.Context, paths []string, store *storage.Store, 
 		}
 
 		if engine != nil {
-			scoreReferences(ctx, engine, vm, rel, lineNos, refs, papers, cr)
+			scoreReferences(ctx, engine, vm, rel, refs, papers, cr)
 		}
 	}
 	cr.Unconfirmed = cr.Total - cr.Scored - cr.Skipped
@@ -350,7 +347,7 @@ func buildRelevanceItem(rel string, line int, citeKey, sentence string, result *
 		File:         rel,
 		Line:         line,
 		CiteKey:      citeKey,
-		Sentence:     truncate(sentence, 80), //nolint: mnd
+		Sentence:     sentence,
 		MeanScore:    result.MeanScore,
 		Consensus:    result.Consensus,
 		Cached:       result.Cached,
@@ -394,15 +391,6 @@ func scoredModelCount(r *core.ScoreResult) int {
 	return n
 }
 
-// truncate 截断字符串到指定最大长度（中文按一个字符计）。
-func truncate(s string, max int) string {
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	return string(runes[:max]) + "..."
-}
-
 // selectSpec 只推断未指定的维度，多份匹配时不能猜测项目要求。
 func selectSpec(dir, typ, lang string) (string, string, error) {
 	if (typ != "" && !lint.IsValidPaperType(typ)) || (lang != "" && lang != lint.LangZH && lang != lint.LangEN) {
@@ -425,13 +413,21 @@ func selectSpec(dir, typ, lang string) (string, string, error) {
 	}
 	if match != "" {
 		typ, lang, _ = strings.Cut(match, "-")
-	} else if typ == "" && len(types) == 1 {
-		typ, _, _ = strings.Cut(types[0], "-")
+	} else if len(types) > 0 || fileExists(lint.ManifestPath(dir)) {
+		return "", "", &paramError{msg: "找不到匹配的项目规范，请核对 --type/--lang 或使用 litkit init 添加规范"}
 	}
 	return typ, lang, nil
 }
 
-// loadVerifySpec 无对应项目文件时允许 verify 和 fix 使用内置预设。
+func specOrigin(dir string, spec *lint.ManuscriptSpec) string {
+	path := lint.SpecPath(dir, spec.PaperType, spec.Lang)
+	if fileExists(path) {
+		return path
+	}
+	return "builtin"
+}
+
+// loadVerifySpec 仅无项目规范的独立文稿可以使用内置预设。
 func loadVerifySpec(workDir, paperType, lang string) (*lint.ManuscriptSpec, error) {
 	paperType, lang, err := selectSpec(workDir, paperType, lang)
 	if err != nil {
@@ -542,7 +538,7 @@ func validateVerifyOptions(mode lint.Mode, lang, paperType, reportFlag string, l
 	return nil
 }
 
-func scoreReferences(ctx context.Context, engine *core.ScorerEngine, vm *core.VerifierModels, rel string, lineNos []int, refs []core.CiteSentence, papers map[string]*model.Paper, cr *lint.CitationRelevanceReport) {
+func scoreReferences(ctx context.Context, engine *core.ScorerEngine, vm *core.VerifierModels, rel string, refs []core.CiteSentence, papers map[string]*model.Paper, cr *lint.CitationRelevanceReport) {
 	// 逐个评分
 	for _, r := range refs {
 		paper := papers[r.CiteKey]
@@ -559,12 +555,7 @@ func scoreReferences(ctx context.Context, engine *core.ScorerEngine, vm *core.Ve
 		if err != nil || result == nil {
 			continue
 		}
-		// 映射到原始行号
-		origLine := r.Line
-		if r.Line > 0 && r.Line <= len(lineNos) {
-			origLine = lineNos[r.Line-1]
-		}
-		item := buildRelevanceItem(rel, origLine, paper.CiteKey, r.Sentence, result, vm)
+		item := buildRelevanceItem(rel, r.Line, paper.CiteKey, r.Sentence, result, vm)
 		item.AbstractSource = paper.AbstractSource
 		if !item.Insufficient {
 			cr.Scored++
@@ -584,7 +575,16 @@ func checkCoverage(report *lint.Report, strict bool) {
 	if skipped {
 		report.ManualChecklist = append(report.ManualChecklist, "有引用跳过撤稿检查，请人工核验")
 	}
-	if report.Passed && (incomplete || skipped) {
+	flagged := false
+	if cr != nil {
+		for _, item := range cr.Results {
+			if item.LowScore || item.LowConsensus {
+				flagged = true
+				report.ManualChecklist = append(report.ManualChecklist, fmt.Sprintf("%s 第 %d 行 [%s] 评分低或模型分歧，请核对原句与所引文献的摘要和原文", item.File, item.Line, item.CiteKey))
+			}
+		}
+	}
+	if report.Passed && (incomplete || skipped || flagged) {
 		report.Passed = false
 		report.ExitHint = "manual_review"
 	}

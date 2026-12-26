@@ -247,3 +247,59 @@ func TestWorkflowFixMixedEndings(t *testing.T) {
 		}
 	}
 }
+
+func TestFixPreviewAndProjectSelection(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := lint.InitPaperType(dir, "empirical", "zh", false); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "draft.md")
+	input := "# 题目\n正文,内容。\n"
+	if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{WorkDir: dir}
+	run := func(args ...string) error {
+		cmd := newRootCmd(&deps{cfg: cfg})
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
+	out := captureStdout(t, func() {
+		if err := run("fix", path, "--dry-run"); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, want := range []string{`"line": 2`, "正文,内容。", "正文，内容。", "empirical-zh"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in %s", want, out)
+		}
+	}
+	for _, cmd := range []string{"fix", "verify"} {
+		if err := run(cmd, path, "--type", "review"); exitCodeOf(err) != 2 {
+			t.Errorf("%s expected selection error, got %v", cmd, err)
+		}
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != input {
+		t.Fatal("draft changed")
+	}
+}
+
+func TestFixBackupConflictPreservesDraft(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "draft.md")
+	files := map[string]string{p: "中文,正文。", p + ".bak": "保留备份。"}
+	for file, content := range files {
+		if err := os.WriteFile(file, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := newFixTestCmd()
+	cmd.SetArgs([]string{p, "--backup"})
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("accepted existing backup")
+	}
+	for file, content := range files {
+		if got, err := os.ReadFile(file); err != nil || string(got) != content {
+			t.Errorf("changed %s", file)
+		}
+	}
+}

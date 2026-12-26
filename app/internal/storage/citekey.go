@@ -24,7 +24,7 @@ func newCiteKey(tx *sql.Tx) (string, error) {
 		for range citeKeyAttempts {
 			k := randomKey(length)
 			var n int
-			if err := tx.QueryRow("SELECT COUNT(*) FROM papers WHERE cite_key = ? COLLATE NOCASE", k).Scan(&n); err != nil {
+			if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM papers WHERE cite_key = ?1 COLLATE NOCASE UNION ALL SELECT 1 FROM retired_cite_keys WHERE cite_key = ?1)", k).Scan(&n); err != nil {
 				return "", fmt.Errorf("storage cite key check: %w", err)
 			}
 			if n == 0 {
