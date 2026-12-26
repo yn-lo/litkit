@@ -103,3 +103,18 @@ func TestManualAuthor_unmarshal(t *testing.T) {
 		t.Errorf("对象作者应解析，got %+v err=%v", a, err)
 	}
 }
+
+func TestManualPreprintRelation(t *testing.T) {
+	var in ManualPaperInput
+	if err := json.Unmarshal([]byte(`{"title":"Preprint","abstract":"First","arxivId":"2024.12345","publishedDoi":"https://doi.org/10.1/X"}`), &in); err != nil {
+		t.Fatal(err)
+	}
+	p, err := AddManualPaper(in)
+	if err != nil || p.PublishedDOI != "10.1/x" || p.DOI != "" || p.DocType != model.DocTypePreprint {
+		t.Fatalf("lost relation: %+v %v", p, err)
+	}
+	in.DOI = "10.1/x"
+	if _, err := AddManualPaper(in); err == nil {
+		t.Error("accepted ambiguous DOI")
+	}
+}

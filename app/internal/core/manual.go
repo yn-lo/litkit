@@ -43,6 +43,7 @@ type ManualPaperInput struct {
 	Year           int            `json:"year"`
 	Venue          string         `json:"venue"`
 	DOI            string         `json:"doi"`
+	PublishedDOI   string         `json:"publishedDoi"`
 	PMID           string         `json:"pmid"`
 	ArXivID        string         `json:"arxivId"`
 	URL            string         `json:"url"`
@@ -98,6 +99,7 @@ func ManualPaper(in ManualPaperInput, allowNoAbstract bool) (model.Paper, error)
 		Year:           in.Year,
 		Venue:          in.Venue,
 		DOI:            strings.TrimSpace(in.DOI),
+		PublishedDOI:   in.PublishedDOI,
 		PMID:           in.PMID,
 		ArXivID:        in.ArXivID,
 		URL:            in.URL,
@@ -112,6 +114,12 @@ func ManualPaper(in ManualPaperInput, allowNoAbstract bool) (model.Paper, error)
 		Source:         SourceManual,
 	}
 	p.NormalizeIdentifiers()
+	if p.DocType == "" && (p.ArXivID != "" || p.PublishedDOI != "") {
+		p.DocType = model.DocTypePreprint
+	}
+	if p.PublishedDOI != "" && (p.PublishedDOI == p.DOI || p.DocType != model.DocTypePreprint) {
+		return model.Paper{}, errors.New("manual: publishedDoi 应为预印本关联的正式版 DOI，请与本文 doi 分开")
+	}
 	p.SetFieldSources()
 	p.ID = p.ComputeID()
 	return p, nil

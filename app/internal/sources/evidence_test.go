@@ -162,3 +162,20 @@ func TestSourceIdentificationOfPreprints(t *testing.T) {
 		}
 	}
 }
+
+func TestMetadataIncompatibleWorkType(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/works/https://doi.org/") {
+			fmt.Fprint(w, `{"doi":"10.1/x","type":"dataset","title":"Trial","abstract_inverted_index":{"data":[0]}}`)
+			return
+		}
+		fmt.Fprint(w, `{"message":{"DOI":"10.1/x","type":"journal-article","title":["Trial"]}}`)
+	}))
+	defer srv.Close()
+	f := NewMetadataFetcher(newHTTPClient(1000, 0, nil))
+	f.CrossrefBase, f.OpenAlexBase = srv.URL, srv.URL
+	p, err := f.Fetch(t.Context(), "doi", "10.1/x")
+	if err != nil || p == nil || p.HasAbstract() {
+		t.Fatalf("merged dataset with article: %+v %v", p, err)
+	}
+}

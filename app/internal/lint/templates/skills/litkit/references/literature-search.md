@@ -28,7 +28,7 @@ litkit search "术后 睡眠质量" -s crossref,doaj
 
 - 先看标题、作者、年份和摘要，结合 `venue`、`docType` 判断来源。若预印本有 `publishedDoi`，用 `litkit metadata doi <DOI>` 另查正式版。被引次数不能替代证据核验。无摘要默认过滤，空结果先看 `filteredNoAbstract`。`--keep-no-abstract` 仅展示缺摘要条目，`--allow-no-abstract` 允许其入库，两者互斥。不得据缺失的摘要推断研究结果。
 - 仅查询用 `litkit metadata <doi|pmid|arxiv|title> <标识符>`。按标识符入库用 `litkit lib add --doi <DOI>`，也可改用 `--pmid` 或 `--arxiv`。
-- 手动入库用 `litkit lib add metadata.json` 或 `litkit lib add -` 从标准输入读 JSON。提供 `title`，默认还需 `abstract`，不得编造。核对标识符。确需用人工概述、AI 摘要或较短作者列表替换原元数据时加 `--replace-metadata`。
+- 手动入库用 `litkit lib add metadata.json` 或 `litkit lib add -` 从标准输入读 JSON。提供 `title`，默认还需 `abstract`，不得编造。核对标识符，预印本的正式版 DOI 填入 `publishedDoi`。确需用人工概述、AI 摘要或较短作者列表替换原元数据时加 `--replace-metadata`。
 - `litkit lib list` 查看简表，`stats` 和 `path` 查看库统计与位置。`litkit lib rm <citeKey>` 会提示已索引的引用数量，删除条目并停用旧键。仅清理能核实归属的 PDF。`fetch` 返回 `warning` 时先核对文件。
 - `litkit export --keys Kxq,Abc -f text -s gb7714-2025` 按 CSL 导出。也可用 `--all` 或输入 JSON，格式可选 `bibtex`、`ris`、`text`。
 

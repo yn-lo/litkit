@@ -188,12 +188,31 @@ func (p Paper) PreserveAbstract(incoming Paper) bool {
 		(p.HasOriginalAbstract() || (!strings.EqualFold(p.AbstractSource, "ai") && strings.EqualFold(incoming.AbstractSource, "ai")))
 }
 
+// workType 统一各源对同类作品的常用名称，保留明确不同的作品类型。
+func (p Paper) workType() string {
+	switch kind := strings.ToLower(strings.TrimSpace(p.DocType)); kind {
+	case DocTypeJournalArticle, "review", "editorial", "letter", "proceedings-article":
+		return DocTypeArticle
+	case DocTypeMonograph:
+		return DocTypeBook
+	case "dissertation":
+		return DocTypeThesis
+	case "other", "unknown":
+		return ""
+	default:
+		return kind
+	}
+}
+
 // VersionConflict 检查版本差异，包括旧库把关联的期刊 DOI 当主标识的预印本。
 func (p Paper) VersionConflict(other Paper) bool {
 	preprint := func(a Paper) bool {
 		return strings.EqualFold(a.DocType, DocTypePreprint) || a.ArXivID != "" || a.PublishedDOI != "" || a.Source == "arxiv"
 	}
 	if preprint(p) != preprint(other) {
+		return true
+	}
+	if a, b := p.workType(), other.workType(); a != "" && b != "" && a != b {
 		return true
 	}
 	if p.PublishedDOI != "" && other.PublishedDOI != "" && NormalizeDOI(p.PublishedDOI) != NormalizeDOI(other.PublishedDOI) {

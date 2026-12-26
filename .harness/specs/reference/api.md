@@ -220,7 +220,7 @@ litkit lib add <metadata.json | -> [--doi <DOI> | --pmid <PMID> | --arxiv <ID>] 
 > `title` 必填，`abstract` 默认必填。数组先整体校验，再以单个事务入库。
 > `abstractSource` 可标记 `original`（原始摘要）、`manual`（人工整理，默认）、`ai`（AI 生成），请按实际来源填写。
 > **可选**：`authors`（字符串数组 `["张三"]` 或对象数组 `[{"family","given"}]`）、
-> `year`、`venue`、`doi`、`pmid`、`arxivId`、`url`、`docType`、`volume`、`number`、`pages`、`publisher`、`city`、`institution`、`accessDate`（网页 [EB/OL] 访问日期）。
+> `year`、`venue`、`doi`、`pmid`、`arxivId`、`publishedDoi`（预印本关联的正式版 DOI，不得与当前论文的 `doi` 相同）、`url`、`docType`、`volume`、`number`、`pages`、`publisher`、`city`、`institution`、`accessDate`（网页 [EB/OL] 访问日期）。
 > **模式 2：`--doi` / `--pmid` / `--arxiv` 反查入库**（CrossRef / PubMed efetch / arXiv；三者互斥）。
 > DOI 反查缺摘要时尝试从 OpenAlex 补齐，须 DOI 一致、类型已知且版本相容。PMID 走 efetch（含摘要与卷期页）。
 > 两种模式默认都要求摘要（`--require-abstract`），缺失时退出 2。可显式使用 `--allow-no-abstract` 或 `--require-abstract=false` 放宽。

@@ -74,7 +74,7 @@ func newLibAddCmd(d *deps) *cobra.Command {
 两种模式（二选一）：
   1. <metadata.json | ->  手动录入。读取元数据 JSON（单对象或对象数组），校验后入库并分配 citeKey。
                          传 - 从 stdin 读取（免临时文件）。
-                         必填 title，默认须有真实摘要 abstract。可选 authors/year/venue/doi/pmid/arxivId/url/docType 等。
+                         必填 title，默认须有真实摘要 abstract。可选 authors/year/venue/doi/pmid/arxivId/publishedDoi/url/docType 等。
                          abstractSource 为 original/manual/ai（默认 manual），AI 摘要不参与评分。
   2. --doi/--pmid/--arxiv  按标识符反查（CrossRef / PubMed efetch / arXiv）并入库，返回 citeKey。
 
