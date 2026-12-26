@@ -1,78 +1,43 @@
 # 数据流 — litkit
 
 ---
-last_updated: 2026-11-18
+last_updated: 2026-12-26
 status: active
 owner: litkit-core
 ---
 
-本文档描述关键数据从入口到存储的完整路径，让 AI 理解数据如何流转。
+本文描述当前实现。约束见[架构边界](boundaries.md)，目标见 [PRD](../requirements/PRD.md)，现有行为与目标的差距见[审查记录](../plans/review-2026-12-26.md)。
 
-## 1. 检索数据流（search）
+## 1. 检索与入库
 
-```
-CLI → core.Search(ctx, ...)
-  1. 归一化参数（query、sources、maxResults、year）；解析 .env 默认源白名单/排除
-  2. errgroup 并发调用各源 adapter.Search(ctx, ...)
-  3. 每个源返回 []Paper；单源失败 → 归入 errors，不中断
-  4. 合并 → 按 DOI → title → id 三级 key 去重
-  5. upsert 进本地文献库（SQLite，无独立缓存/TTL），回填 cite_key
-  6. 返回 SearchResult{Total, SourceResults, Errors, Papers}
-```
+1. CLI 解析检索条件、项目白名单和排除列表，显式 `-s` 优先。
+2. `core.Searcher.Search` 通过注册表并发调用各源。按注册表顺序汇集结果，适配器返回的错误进入 `errors`，其余来源继续。
+3. 各源按自身能力下推条件，客户端按著录年份复查。核对 DOI、PMID、arXiv ID，缺失时结合题名与首位作者匹配。现有弱匹配可能混淆异文和版本。
+4. 合并后过滤无摘要及命中排除词的记录。默认逐条写入项目 SQLite 库并回填 citeKey，`--no-store` 跳过开库和写入。缺摘要条目是否入库见 [CLI 契约](../reference/api.md)。
+5. 按年份倒序返回，未知年排末尾。`--record` 可另存查询条件与去重结果。默认输出精简摘要，`--full` 包含完整元数据及各源候选。
 
-## 2. 引用生成数据流（manuscript）
+## 2. 引用与交付
 
-```
-1. 解析占位符 [@doi:...] / [@pmid:...] / [@arxiv:...] / [@title:...]
-2. 每个占位符经 core.Metadata(ctx, ...) 取元数据（含摘要）
-   doi → CrossRef；pmid → PubMed；arxiv → arXiv Atom；title → CrossRef
-3. 生成 citationMap（占位符 → 条目）
-4. 按 lang/style 用 CSL 引擎渲染（citeproc-js，goja 内嵌）：
-   内置 GB/T 7714—2025 / APA 7th / IEEE，或 WORK_DIR/styles 下的用户 .csl
-5. 输出 formatted.md（正文 + 文末参考文献列表）/ BibTeX / RIS
-6. 可选：经 Pandoc 将 formatted.md 转为 docx（缺失则跳过）
-7. 未解析占位符归入 unresolved（不静默丢失）
-```
+1. `manuscript` 划分 Markdown 区域，查库解析本地句柄。对 DOI、PMID、arXiv ID、题名调用元数据反查，按摘要策略入库。
+2. 识别出的未解决项进入 `unresolved`。严格模式发现未解决项时停止写出。稿内已有参考文献时，按 `--keep-references` 选择保留并人工核对。
+3. 正式引文和文末列表交给 CSL 引擎。预览由独立 Go 实现生成。交换文件走 BibTeX 和 RIS 导出。
+4. 保存同批 Markdown、BibTeX、RIS 及还原映射。可选 Pandoc 转 DOCX。`restore` 校验成稿与映射后还原草稿。
 
-## 3. 约束验证数据流（verify）
+## 3. 核验与修订
 
-```
-1. 按 --lang 选择规则集（zh/en）
-2. 按 --mode 决定启用规则范围（chapter/draft/final 递增）
-3. 对文稿逐条执行规则验证（A 自动 / S 半自动）
-4. 输出 FileReport：每条违规 {rule, line, problem, suggestion}；文件级字段为 passed/exitHint
-5. M 类规则输出至 manualChecklist 供人工复核
-```
+1. `verify` 选择规范，按文种、语言、模式、规则与分类过滤。规则检查正文，引用检查另含表格。`--aggregate` 按传入顺序核验同稿多章。
+2. 按启用的规则查库、联网核对撤稿、统计时效和自引。引用索引按手稿替换。显式请求 `--report citation-refs` 才尝试模型评分。
+3. 文件级报告列出违规位置和建议。报告顶层包含 `passed`、`exitHint` 与人工清单，严格模式下需复核也退出 1。
+4. `fix` 单独读取规范并应用可修规则，可预览或备份。写回后须再次核验实际稿。
 
-## 4. 每源限速与重试
+## 4. 限速与重试
 
-```
-1. 每个源注册一个令牌桶限速器（golang.org/x/time/rate），速率取该源合规限速的保守值
-   （arXiv ≥3s/次；其余按官方限速换算为每分钟上限）
-2. 检索扇出前先经限速器取令牌；未取到则等待（ctx 取消可中断）
-3. 429/503 → 指数退避 + 随机抖动重试；重试耗尽归入 errors，不阻塞整体
-4. 可选 key（Semantic Scholar / PubMed）自动切换到更高速率档位
-5. 并发被限速器收敛：即使单次调用扇出 5 源 × 多次检索，每源实际请求率 ≤ 合规上限
-```
+[注册表](../../../app/internal/sources/registry.go)按进程为各检索源分配令牌桶。由源发起请求时取令牌。[HTTP 客户端](../../../app/internal/util/httpclient/client.go)内部对 429、503 退避重试，单次 Retry-After 最多等待 30 秒，受上下文取消约束。当前重试和独立反查未统一通过源端限速器。总预算保护与失败分类目标见 NFR-REL-04 至 06。
 
-目标：单源 ≥ 10 次/分钟稳定不限速（NFR-PERF-04），突发被平滑、不触发上游 429 或 IP 封禁。
+## 5. 平台差异
 
-## 5. 限速参考（国内可达性视角）
+查询字段、时间范围、摘要过滤及凭据能力见[平台矩阵](../reference/platform-matrix.md)。客户端限速值不保证上游共享配额可用。
 
-| 源 | 官方限速 | 对 10 次/分钟结论 |
-|---|---|---|
-| PubMed E-utilities | 无 key 3 req/s（180/分）；有 key 10 req/s | 无 key 富余 |
-| CrossRef | polite pool 50 req/s | 富余（元数据反查） |
-| OpenAlex | 10 req/s（10 万/天） | 富余 |
-| arXiv | 官方 1 req/3s（20/分）；2026-02 起并发下频繁 429 | 10/分在限内，需间隔 + 退避 |
-| Semantic Scholar | 无 key 共享池（~1000 req/s 全用户分摊 + ~100 req/5分）；有 key 保底 1 RPS | 无 key 勉强，建议可选 key |
-| bioRxiv / medRxiv | 无硬性公布限速 | 富余 |
+## 6. 本地库与全文
 
-## 6. 本地文献库检索数据流（library search）
-
-```
-litkit lib search <keyword>：
-  模式 keyword：SQLite LIKE（标题/摘要/作者姓名），
-               %/_/\ 转义为字面量，作者经 json_each 匹配 family/given
-  远程检索保持 keyword（FR-SEARCH-07）
-```
+`lib search` 使用 SQLite LIKE 查询标题、摘要和作者姓名，通配符按字面转义。`lib get` 通过项目内 citeKey 取回记录。只有显式 `fetch` 才按库内键或 DOI 查询全文缓存，未命中时尝试 OA 来源与已配置的备用来源。PDF 保存在下载目录，抽取文本存入项目库。

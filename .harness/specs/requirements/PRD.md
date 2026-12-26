@@ -1,62 +1,46 @@
 # litkit 需求文档（PRD）
 
 ---
-last_updated: 2026-11-18
+last_updated: 2026-12-26
 status: active
 owner: litkit-core
 ---
 
-| 字段 | 值 |
-|---|---|
-| 版本 | v1.0 |
-| 日期 | 2026-08-02 |
-| 状态 | 基线（面向实现） |
-| 定位 | 唯一权威需求基线，描述系统"做什么"与验收标准 |
-
----
+> 本文定义产品目标与验收条件，含待实现项。已发布命令以 [CLI 契约](../reference/api.md) 为准，当前差距和复现方法见[需求审查](../plans/review-2026-12-26.md)。
 
 ## 1. 项目概述
 
-litkit 是一个面向**国内学术写作场景**的论文工具包：检索文献（摘要级工作流）、生成规范引用、排版手稿、并强制约束 AI 撰写内容的学术规范性。以 **CLI** 为唯一接口对外服务。
+litkit 帮助国内护理、临床与人群研究写作者和 AI 助手，把研究材料与外部文献整理成**论断有出处、数据不失真、引用能回查的中英文手稿**。CLI 是唯一接口，项目资料保存在本地。
 
-核心价值主张：
-
-- **中文优先**：内置中文（GB/T 7714）与英文（APA/IEEE）两套写作模式，支持中英文文献混排著录
-- **摘要工作流**：默认基于元数据与摘要工作，仅显式 fetch 下载 PDF 和抽取全文
-- **统一检索**：单次调用跨多个国内可达学术平台检索，结果标准化、去重合并
-- **本地检索**：本地文献库 keyword 检索（FTS5+中文分词，二期）；远程检索保持 keyword 原生排序
-- **AI 友好**：CLI 输出 JSON 可被 AI shell 调用
-- **撰写合规门禁**：将论文撰写规范机械化为可执行验证，AI 输出违规即验证失败
-- **免费优先**：核心源全部基于公开 API，无订阅依赖
+优先保护原稿、研究事实和引用身份。遇到证据不足、检索不完整或检查未执行时，给出可定位的缺口，允许继续起草。投稿前作者核对关键论断、统计结果和证据适用范围，工具负责可重复的检查和排版。
 
 ## 2. 背景与目标
 
-### 2.1 背景
+### 2.1 写作时的判断
 
-研究者使用 AI 辅助撰写论文时面临三个割裂问题：
-
-1. **检索割裂**：文献分散在多个平台，多数需订阅或国内不可达，缺乏统一入口
-2. **引用割裂**：AI 生成的参考文献格式错误率高，中文文献的 GB/T 7714 著录尤其混乱
-3. **合规割裂**：AI 撰写内容缺乏"审稿人视角"的机械校验（格式、结构、引用、AI 痕迹）
+- **本研究的事实**来自方案、研究事实表和实际分析输出。区分计划、实际纳入与分析人数。未知项留待作者确认，外部论文和模型都不能补造结果。
+- **外部论断**先核对文献版本、人群、指标、效应方向与限定条件。摘要可供筛选和有限度概述。需要原文才能确认的数字、方法或限定条件，须核对原文与位置或收窄论断。保留相反证据和不确定性。
+- **作者推论**应能追溯到所依赖的事实。期刊、年份、被引量、引用篇数和模型得分都不能单独证明论断成立。
 
 ### 2.2 目标
 
-| 编号 | 目标 | 度量 |
+| 编号 | 用户要完成的事 | 验收依据 |
 |---|---|---|
-| G1 | 统一检索 | 单次调用并发查询 ≥5 个国内可达学术源，输出含摘要，结果去重 |
-| G2 | 中文优先 | zh/en 双写作模式；GB/T 7714 支持中英文文献混排著录 |
-| G3 | AI 友好 | CLI 输出 JSON，可被 AI shell 直接调用 |
-| G4 | 撰写合规门禁 | 规则集按 zh/en 分设，验证失败输出三要素 |
-| G5 | 可扩展 | 新增学术源 ≤1 个适配文件 + 2 处注册 |
-| G6 | 可维护 | 静态类型检查、单元测试、覆盖率门禁机械化 |
+| G1 | 找到可核对的文献 | 用已知命中、真实空集、过滤空集、部分和全部失败的固定样例检验，能解释每个来源的范围和结果 |
+| G2 | 从原始记录追到最终引文 | 同文同版本复用句柄，不同文献保持独立。正文、CSL 列表、BibTeX、RIS 中的身份和版本一致 |
+| G3 | 让 AI 用最少上下文做下一步决定 | 仅凭默认 JSON、退出码和必要的按键查询，能区分可引用记录、未入库候选、待核实项和运行失败 |
+| G4 | 逐章写作并完成整稿核验 | 查得出未解析引用、待补证据和规则覆盖范围。严重错误阻断严格交付，启发式建议交给作者判断 |
+| G5 | 安全修订与交接 | 修稿保留定量含义和引文归属，操作不破坏其他文件。另一位作者能核对所用规范、版本和来源 |
+| G6 | 可持续维护 | 关键成功和失败路径都有离线回归样例，新增源满足同一接口与失败语义，通过工程门禁 |
 
 ### 2.3 非目标
 
-- 中文文献数据库检索（知网 / 万方 / 维普无开放 API）
-- 全库语义检索（远程与本地均不引入 embedding，不预计算向量；远程检索保持 keyword 原生排序）
+- 知网、万方、维普等数据库的直接检索。中文补充检索与手工录入仍可用
+- 全库语义检索或向量重排。保留各源候选选取方式，跨源合并展示顺序见 FR-SEARCH-10
 - 文献管理数据库（Zotero/Mendeley 替代品）
 - PDF 阅读器 UI / 论文浏览器 / 引文图谱可视化
-- 商业数据库订阅访问（IEEE/ACM 仅提供可选适配骨架）
+- 商业数据库订阅访问、自动完成系统综述、自动判定科研结论或鉴定文本由谁撰写
+- 本期不新增统计计算、患者数据托管或独立写作平台。统计核对以作者提供的分析结果为依据
 
 ## 3. 用户画像与典型场景
 
@@ -67,78 +51,78 @@ litkit 是一个面向**国内学术写作场景**的论文工具包：检索文
 | AI 辅助写作用户 | 让 Claude/Trae 自动检索并写入论文 | 工具稳定、输出结构化、可验证 |
 | 工具开发者 | 集成到自有流水线 | CLI 可脚本化、JSON 输出、接口稳定 |
 
-**场景 A — 中文论文撰写门禁**：宿主项目初始化 lint 基础设施 → Agent 撰写章节 → 运行验证命令（zh 模式）→ 违规项按"问题/修复/规则编号"自动修复 → 产出符合 GB/T 7714 与中文排版规范的手稿。
+**场景 A · 护理研究分章写作**。用 `init --type empirical --lang zh --study-facts` 建立项目。写一章查一章，整稿按文件顺序 `verify --aggregate --mode final --strict`。分章合并为投稿输入后，对实际交付的同一稿再验。
 
-**场景 B — 引用回填**：手稿中 `[@doi:...]` / `[@pmid:...]` 占位符自动取回元数据与摘要，生成中英文混排参考文献列表。
+**场景 B · 追查一个具体论断**。先查库，再用英文关键词试检索。结果少时核对失败源、年份和候选窗口。查新可主动补查医学预印本并核对正式版。仅见摘要时记录依据，待定处标 `[待引证]`。需要核实细节时按需 `fetch` 或查阅作者提供的原文。
 
-**场景 C — CLI 批处理**：`litkit search "图神经网络" -s crossref,arxiv -n 50 > refs.json`，导入 Zotero。
+**场景 C · 批量交换**。运行 `litkit search "hypertension" -s pubmed,openalex -n 20 --record query.json` 后核对退出码和失败源。运行 `litkit export query.json -f ris`，将返回 JSON 的 `content` 写入 UTF-8 的 `.ris` 文件，核对条数后导入文献管理器。
 
-**场景 D — 手稿闭环**：Markdown 草稿 → 解析占位符 → 生成 formatted.md + refs.bib + refs.ris +（可选）docx。
+**场景 D · 投稿与恢复**。把 DOI、PMID 或题名线索核对成库内句柄。依次预览修订、备份写回、核验实际稿、严格排版。保存原稿及同批还原映射，校对正文与文末列表。标书使用文末编号时另留稿外论断与文献对照。
 
 ## 4. 功能需求
 
-> 编号规则：`FR-<域>-<序号>`。优先级：P0 必须 / P1 重要 / P2 可选 / P3 三期。
-> 验收标准以"可运行命令 + 可断言输出"表述，与实现语言无关。
+> P0 为核心流程及已启用能力必须遵守的安全与正确性要求。P1 改善检索和复核效率。P2 按实际需求扩展。P3 为待验证方案。可选能力未配置时，基础写作路径仍可用。
 
 ### 4.1 FR-SRC 文献平台连接
 
-**一期默认启用（国内可达、稳定、大源）**：
+**基础检索（英文医学为主、免费公开 API、默认要求摘要）**
 
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
-| FR-SRC-01 | 统一源抽象：`PaperSource` 等价接口（search / search_with_cache） | P0 | 新源只需实现 search |
-| FR-SRC-02 | arXiv（Atom Feed，含摘要） | P0 | `litkit search "x" -s arxiv -n 5` 返回 ≥1 篇含 abstract |
-| FR-SRC-03 | PubMed（NCBI EUtils XML，含摘要） | P0 | 同上 |
-| FR-SRC-04 | bioRxiv / medRxiv（REST JSON，含摘要） | P0 | 两源均返回结果 |
-| FR-SRC-05 | Semantic Scholar（Graph API，含摘要） | P0 | 无 key 可用；403 自动降级匿名 |
-| FR-SRC-06 | OpenAlex（元数据主干，含摘要） | P0 | 按 DOI 与按关键词均可查 |
+| FR-SRC-01 | 统一源抽象 | P0 | 检索源通过 `PaperSource` 的 Name、Search、HasAbstract 注册，明确默认参与范围 |
+| FR-SRC-02 | arXiv 学科补充 | P1 | Atom 样例保留 arXiv ID、版本线索及预印本标记。关联的期刊 DOI 单列，不据此把摘要改为正式版 |
+| FR-SRC-03 | PubMed 医学主力 | P0 | 固定 ESearch、EFetch 样例能取回 PMID、题名、个人或团体作者、年份、文献类型与可用摘要。区分接口报错与空列表 |
+| FR-SRC-05 | Semantic Scholar 补充 | P1 | 支持匿名检索。有 key 遭拒时可回退一次，回退成功有提示，最终遭拒按失败处理 |
+| FR-SRC-06 | OpenAlex 检索与补全 | P1 | 关键词可检索。仅当返回 DOI 一致且版本相容时补摘要，记录实际来源 |
+| FR-SRC-20 | Crossref 检索与反查 | P1 | 关键词可检索带摘要的英文及中文题录。标识符反查要求见 FR-REF-02 |
+| FR-SRC-21 | DOAJ 补充 | P1 | 用带摘要和缺摘要的中英文样例验证过滤行为 |
 
-> **检索源摘要门槛**　默认只检索有摘要能力的源。Crossref 提供部分摘要，支持检索及元数据反查。已注册的无摘要源须指定源名并显式保留无摘要记录。
-
-**二期（可选激活）**：
+**选题与查新（可选）**
 
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
-| FR-SRC-07 | Zenodo（机构仓储，含摘要） | P1 | 返回结果 |
+| FR-SRC-04 | 扩大医学预印本查新范围 | P1 | 保留 `biorxiv`、`medrxiv` 近期批次筛选并披露窗口。新增通道须能按关键词、年份及摘要条件找回窗口外已知记录，实测增量后再接入，优先评估 Europe PMC 预印本索引 |
+| FR-SRC-22 | 预印本使用场景引导（skills） | P1 | `.agents/skills/litkit/` 与 `root-AGENTS.md` 提示 AI 在**选题/查新/补充前沿进展**时显式 `-s` 开启预印本源，并提示预印本未经同行评议、仅作前沿补充 |
+
+**候选扩展**
+
+| ID | 需求 | 优先级 | 验收标准 |
+|---|---|---|---|
+| FR-SRC-07 | Zenodo 机构仓储 | P2 | 在有明确增量需求时评估，须满足相同身份与摘要要求 |
 | FR-SRC-08 | IEEE / ACM（需 API key，部分摘要） | P2 | 无 key 不注册；有 key 注册 search；检索时剔除无摘要论文 |
-| FR-SRC-20 | Crossref 检索（中文语料，摘要部分可用） | P1 | 中文关键词命中已注册 DOI 的中文学报/期刊；带中文摘要条目被检索返回 |
-| FR-SRC-21 | DOAJ（中文 OA 期刊，含中文摘要） | P1 | 中文关键词命中中文 OA 期刊，多数带中文标题与中文摘要 |
 
-**明确移除（不实现）**：
+**本期不作为独立检索源**
 
-| ID | 需求 | 说明 |
-|---|---|---|
-| FR-SRC-09 | CORE / OpenAIRE | 数据被 OpenAlex 完整索引，适配收益低；DOAJ 单列（FR-SRC-21） |
-| FR-SRC-10 | Unpaywall | OA 反查非检索源，与摘要工作流不匹配 |
-| FR-SRC-11 | Europe PMC / PMC | 与 PubMed 数据重合 |
-| FR-SRC-12 | HAL | 小众机构仓储，与 Zenodo 重合 |
-| FR-SRC-13 | BASE（OAI-PMH） | 需机构 IP，协议老旧 |
-| FR-SRC-14 | SSRN / CiteSeerX | 端点不稳定 |
-| FR-SRC-15 | Google Scholar | 国内不可达，需代理；不作为内置源 |
-| FR-SRC-16 | Sci-Hub | 仅作显式 fetch 的可选兜底，默认关闭（FR-FETCH-03） |
-| FR-SRC-17 | dblp | 当前未注册，无摘要源默认不参与 |
+- CORE、OpenAIRE、HAL、BASE、SSRN、CiteSeerX、Google Scholar 和 dblp 不在当前范围（FR-SRC-09、FR-SRC-12、FR-SRC-13、FR-SRC-14、FR-SRC-15、FR-SRC-17）。
+- Europe PMC / PMC 不接入常规检索，预印本索引单独评估（FR-SRC-11、FR-SRC-04）。Unpaywall 与显式配置的 Sci-Hub 仅用于 `fetch`（FR-SRC-10、FR-SRC-16）。
+
+**接入条件**
 
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
 | FR-SRC-18 | 新增源不修改核心层 | P0 | 新源仅放适配目录 + 注册，依赖方向由架构检查强制 |
 | FR-SRC-19 | 摘要能力决定默认参与范围 | P0 | 无摘要源须指定并显式传 `--keep-no-abstract` 或 `--allow-no-abstract` |
+| FR-SRC-23 | 开箱可用 | P0 | 默认源支持免个人 key 的基础检索，若某源改为强制认证，移出默认组合并说明。受限或需认证的能力明确提示，不承诺无限额、全部平台持续可达或每次固定源数 |
 
 ### 4.2 FR-SEARCH 统一检索（摘要工作流）
 
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
 | FR-SEARCH-01 | `search` 跨源并发检索 | P0 | 多源并发，单源失败不影响其他，错误归入 errors 字段 |
-| FR-SEARCH-02 | 优先按 DOI、PMID、arXiv ID 校验身份，结合题名和首位作者去重 | P0 | 同文跨源合并为一条 |
+| FR-SEARCH-02 | 按文献和版本核对身份 | P0 | 先核对 DOI、PMID、arXiv ID 的含义及冲突。无共同强标识时题名与首作者仅用于找候选。年份、载体或版本冲突及证据不足时保留独立记录或报告歧义。内存合并、入库和反查遵循同一规则，输入换序不改变文献及版本归属 |
 | FR-SEARCH-03 | 默认过滤无摘要结果 | P0 | `--keep-no-abstract` 展示但不存缺摘要条目，`--allow-no-abstract` 保留并允许入库，`--no-store` 优先 |
-| FR-SEARCH-04 | 支持 sources / max_results_per_source / year 参数 | P0 | year 参数语义按源能力文档化 |
-| FR-SEARCH-05 | 每源独立 `search_<source>` 工具 | P1 | 默认源均有独立定向工具 |
-| FR-SEARCH-06 | 输出标准化字段集 | P0 | 字段集固定；列表字段可序列化往返无损 |
+| FR-SEARCH-04 | 统一检索参数 | P0 | `-s` 指定源，`-n` 限制每源条数，年份选择见 FR-SEARCH-13。各源原生过滤与本地过滤的差别可查 |
+| FR-SEARCH-05 | 按源定向检索 | P1 | 复用 `search -s <source>` 即可完成，显式指定优先于项目配置 |
+| FR-SEARCH-06 | 医学文本保真 | P0 | 标题、作者顺序、结构化摘要分段、比较符、上下标、小数、单位和方向在解析与序列化后语义不变。不能可靠转换时保留原始信息并提示复核 |
 | FR-SEARCH-07 | `search` 统一接口（keyword 模式） | P0 | 远程检索仅 keyword 模式 |
-| FR-SEARCH-08 | 远程语义重排（keyword top-K → 本地重排） | 不包含 | 全库均不引入 embedding；远程检索保持 keyword 原生排序 |
-| FR-SEARCH-10 | 结果默认年份倒序 | P0 | 最新在前；year=0 排末尾。各源原始顺序语义不一，跨源混合后必须显式排序 |
-| FR-SEARCH-11 | 检索词语言约束 | P0 | 英文源（arxiv/pubmed/openalex/semantic_scholar）用英文关键词；中文文献用 `-s crossref,doaj` 配中文关键词（FR-SRC-20/21）；CLI help 与 api.md 显式声明 |
-| FR-SEARCH-12 | 检索等级 | P0 | 默认 tiab=题目+摘要+关键词（源支持时）；`--mode full` 全文作高级选项；由 AGENTS.md 告知 AI 结果不足时的升级路径 |
-| FR-SEARCH-13 | 默认时间范围 | P0 | 默认最近 3 年（`LITKIT_DEFAULT_RECENT_YEARS`）；`--years N` 放宽或 `--since YEAR` 显式起始年；0=不限 |
+| FR-SEARCH-08 | 远程语义重排 | 不包含 | 不做向量重排。各源选取候选后再合并展示 |
+| FR-SEARCH-10 | 结果稳定展示 | P1 | 跨源默认年份倒序，未知年排末尾。相同输入不受网络完成顺序影响。顺序不代表证据质量 |
+| FR-SEARCH-11 | 中英文检索指引 | P1 | 以英文医学关键词为主，中文可选 `-s crossref,doaj` 补充。help、技能及接口文档说明局限，不拒绝有效的中英文查询 |
+| FR-SEARCH-12 | 检索范围 | P0 | 默认 tiab 在源支持时查询题名、摘要和关键词。`--mode full` 扩大到各源可检索字段，标出未扩展或降级的源。两档均不下载 PDF，不能据此声称核过全文 |
+| FR-SEARCH-13 | 时间与候选窗口 | P0 | 默认近 3 个自然年、每源 5 条，允许配置。优先级为 `-y`、`--since`、`--years`，`--years 0` 不限年。限定年份时排除未知年份。找经典研究或综述时提示复核时间范围及截断 |
+| FR-SEARCH-14 | 预印本的选择与标记 | P0 | 专用医学预印本源默认关闭，可用 `-s` 或项目白名单主动开启。所有源均按记录保留已知预印本身份及正式版关联，不能推断其已同行评议。相同研究的不同版本不混拼、不自动替换 |
+| FR-SEARCH-15 | 失败与零命中可区分 | P0 | 重试或降级后仍存在的 403、429、超时、HTTP 200 中的业务错误及异常响应归入 `errors`。所有源正常含零命中退出 0，部分源失败返回可用结果并退出 3，全部失败退出 1。入库失败另列，未保存的条目不返回可用句柄。仅入库失败时退出 1 |
+| FR-SEARCH-16 | 可复核的检索记录 | P1 | `--record` 新建文件，保留日期、工具版本、各源实际查询条件和窗口、返回与过滤计数、失败或降级原因及去重结果。明确无法知道的上游总量，不把有限候选当作穷尽检索。支持搭配 `--no-store` |
 
 ### 4.3 FR-FETCH 全文获取（可选能力，非摘要工作流默认路径）
 
@@ -146,82 +130,80 @@ litkit 是一个面向**国内学术写作场景**的论文工具包：检索文
 
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
-| FR-FETCH-01 | 按 cite_key 或 DOI 取回论文全文 | P0 | `litkit fetch <cite_key\|doi>` 下载 PDF → 抽取文本 → 全文缓存入库；返回 { citeKey, pdfPath, fulltext } |
-| FR-FETCH-02 | OA 优先：Unpaywall 按 DOI 解析 OA PDF | P0 | 需 `LITKIT_UNPAYWALL_EMAIL`；解析到最佳 OA PDF URL 并下载；无 email 或无 OA 时跳过并记录 |
+| FR-FETCH-01 | 按库内 citeKey 或 DOI 显式取全文 | P1 | 返回实际命中的来源、可用路径及抽取文本。未入库时提示先录入，区分无全文、无文本层与抽取失败 |
+| FR-FETCH-02 | OA 优先 | P1 | 仅在配置 `LITKIT_UNPAYWALL_EMAIL` 后按 DOI 尝试 OA 候选，未命中时说明原因 |
 | FR-FETCH-03 | 可选全文兜底 | P1 | 配置 `LITKIT_SCI_HUB_URL` 后，仅在显式 fetch 且 OA 未命中时尝试。无可用 PDF 时报告原因 |
-| FR-FETCH-04 | PDF 落盘 + 全文缓存双层存储 | P0 | PDF 存 `WORK_DIR/downloads/<citeKey>.pdf`；抽取文本存 `papers.fulltext` 列（按 dedup_key 缓存，避免重复抽取）；库中已缓存全文时直接返回不重复下载 |
-| FR-FETCH-05 | PDF 文本抽取（纯 Go） | P0 | 用 ledongthuc/pdf 抽取；支持扫描版检测（无文本层返回空）；抽取失败不删除已落盘 PDF |
+| FR-FETCH-04 | 全文归属与缓存 | P0 | 默认目录 `WORK_DIR/downloads`。PDF 和库内文本须对应当前项目、文献与版本。缓存有效时不重复下载，文件缺失不返回伪路径。改目录、同名异物、替换文件均不得误用、覆盖或删除 |
+| FR-FETCH-05 | PDF 文本抽取 | P1 | 纯 Go 抽取，扫描版无文本层时明确告知。抽取失败保留已保存的 PDF，不能声称已核对全文 |
 
 ### 4.4 FR-REF 引用与手稿处理
 
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
-| FR-REF-01 | 解析占位符：裸 `[@citeKey]`（查本地库）或 `[@doi:]` / `[@pmid:]` / `[@arxiv:]` / `[@title:]` | P0 | 返回位置与全文匹配；未解析归入 unresolved 不静默丢失 |
-| FR-REF-02 | 按标识符取元数据（DOI→CrossRef，PMID→NCBI efetch，arXiv→Atom，title→CrossRef） | P0 | 返回完整字段；PMID 必须走 efetch（esummary 无摘要）；DOI 摘要缺失时回落 OpenAlex 补齐 |
-| FR-REF-03 | 中文模式引用样式：GB/T 7714—2025 | P0 | 支持中英文文献混排著录；支持预印本[PP]、数据集[DS]等新文献类型；未知样式报错 |
-| FR-REF-04 | 英文模式引用样式：APA 7th / IEEE | P0 | 编号列表输出 |
-| FR-REF-05 | 生成 BibTeX | P0 | `@article{...}` 含 author/title/year/journal/volume/number/pages/doi/url |
-| FR-REF-06 | 生成 RIS | P0 | 兼容 Zotero/Mendeley/EndNote |
-| FR-REF-07 | 所有正式引用样式由 CSL 渲染 | P0 | 内置 3 个 .csl（GB/T 7714—2025 / APA / IEEE）经 go:embed 编译进二进制；`--style` 支持内置名 / `.csl` 路径 / `WORK_DIR/styles/<name>.csl`；preview/草稿视图不走 CSL；提供 `styles list|show|export` |
-| FR-REF-08 | `manuscript` 完整流水线 | P0 | Markdown → formatted.md + refs.bib + refs.ris +（可选）docx |
-| FR-REF-09 | 未解析占位符归入 unresolved 列表 | P1 | 不静默丢失 |
-| FR-REF-10 | `litkit export` 批量导出 | P1 | bibtex/ris/text 三格式 |
+| FR-REF-01 | 解析本地 `[@citeKey]`、组合、相邻及 doi/pmid/arxiv/title 占位符 | P0 | 核验、索引、评分与排版对正文、续行、表格、附录和代码示例的引用范围一致。保留原文位置，代码与字面示例原样保留 |
+| FR-REF-02 | 准确反查与回填 | P0 | DOI 用 Crossref，缺摘要可由 OpenAlex 补齐。PMID 用 NCBI efetch，arXiv 用 Atom。核对返回标识与版本。题名反查仅接受候选中唯一完整匹配并提示核对。别名顺序不影响最终著录，优先使用核实后的完整记录 |
+| FR-REF-03 | 中文模式 GB/T 7714—2025 | P0 | 覆盖中英文混排、预印本 [PP]、数据集 [DS]，未知样式报错 |
+| FR-REF-04 | 英文模式 APA / IEEE | P0 | 分别按 CSL 验收作者年份制与顺序编码制，覆盖同作者同年消歧、组合引用及重复引用。披露内置精简样式的适用范围 |
+| FR-REF-05 | 生成 BibTeX | P0 | 按实际文类导出，保留作者顺序、题名、年份及已知卷期页、DOI、URL，键唯一。缺失字段不得编造 |
+| FR-REF-06 | 生成 RIS | P0 | 可逐条读回作者、题名、年份、已知标识符与文献类型，条目边界完整 |
+| FR-REF-07 | 所有正式引用样式由 CSL 渲染 | P0 | 内嵌 gb7714-2025、apa、ieee。`--style` 支持内置名、.csl 路径和项目 styles 目录。支持 styles list、show、export。草稿与 preview 保持独立 |
+| FR-REF-08 | 排版与恢复 | P0 | 默认生成 Markdown、BibTeX、RIS 与同批还原映射，可选 DOCX。正文每处标记可追至文末条目。未修改的成稿可按映射还原草稿，错配映射或目标已存在时拒绝覆盖 |
+| FR-REF-09 | 阻止不完整交付 | P0 | 未闭合、结构损坏、查无记录和身份歧义给出位置和原因。普通模式报告未解决项，`manuscript --strict` 退出 1 且不写排版产物。保留已有列表时提示人工核对编号 |
+| FR-REF-10 | 按库内键或完整 JSON 导出 bibtex、ris、text | P0 | 同库同键不同大小写只计一篇。跨库同键异文、无键同题异文不得丢失，无法消歧时明示冲突。count 等于实际条目数。严格导出缺项时不交付部分结果 |
 | FR-REF-11 | docx 转换依赖 Pandoc，缺失时优雅降级 | P1 | 跳过 docx，其余产物正常 |
+| FR-REF-12 | 交换时保留摘要性质 | P0 | `export` 与 `manuscript` 使用同一策略。原始摘要可进入标准摘要字段，AI 摘要、人工概述不能伪装成原文。格式无法保留来源时省略相应摘要并报告，保留书目信息 |
 
-### 4.4 FR-LINT 论文撰写约束验证
+### 4.5 FR-LINT 论文撰写约束验证
 
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
-| FR-LINT-01 | `litkit init` 初始化宿主项目撰写约束 | P0 | 在工作目录生成 `.env` 与 `.litkit/`（`litkit.db` + `AGENTS.md` + `verifier_models.json`）及 `.agents/skills/`（litkit / academic-style / manuscript-format / citation-audit / observational-study 五个技能），并按 `--type`/`--lang` 生成 `.litkit/<type-lang>/manuscript-spec.yaml`（模板 go:embed 编译进二进制）；支持 `--type review\|empirical\|qualitative\|book\|proposal`（preset 阈值切换）、`--lang zh\|en`、`--journal NAME`（目标期刊，写入 spec）、`--force`；交互式向导（stdin 是终端时） |
-| FR-LINT-02 | zh 专属规则 | P0 | 覆盖：全半角标点、中文引号、句式冗余（"进行""通过…使"）、"的/地/得"、"了/着/过"、AI 痕迹；规则标注 langs: zh |
-| FR-LINT-03 | en 专属规则 | P0 | 覆盖：语法一致性、时态、冠词/单复数、学术措辞、AI 痕迹；规则标注 langs: en |
-| FR-LINT-04 | 规则体系结构 | P0 | 每条规则含：定义、违规示例、验证方法（A 自动 / S 半自动 / M 人工）、langs 标注、types 标注（空=全部类型；如 empirical 仅实证论文触发）；**规则代码单套按 langs x types 过滤，不设多套系统** |
-| FR-LINT-05 | `verify` 自动验证命令 | P0 | 支持 `--lang zh\|en`、`--type review\|empirical\|qualitative\|book\|proposal`（空=从 spec 自动取）、`--rule`、`--mode`（chapter/draft/final）；三维过滤（lang x type x mode）；报错含三要素 |
-| FR-LINT-06 | 人工审查清单（M 类规则） | P1 | 由 `verify` 输出的 `manualChecklist` 字段承载（不落独立文件，避免与规则集脱同步），M 类不自动判 fail |
-| FR-LINT-07 | 可变标准配置 manuscript-spec.yaml | P1 | 字数、引用数、章节、标题层级、引用样式阈值可配置；**manuscript-spec.yaml 即单一事实源**（配置字段生效，注释仅供说明），改后立即生效，无需重渲染任何文件 |
-| FR-LINT-08 | 引用相关性 LLM 评分 | P3（三期） | LLM 对文稿中引用文献的句子与该文献摘要的相关性评分；多模型交叉打分 + 增量缓存避免重复验证。已实现：Scorer 接口（ScorerEngine 多模型扇出 + 增量缓存）、ExtractCiteSentences（引用句抽取）、CheckNumericConsistency（数字集合规则）、citation_scores 表（SQLite 缓存）、`litkit verify --report citation-refs` 输出。**门槛**：成功模型数 `< scoring.min_models`（默认 2）不出分；按模型 `weight` 加权；无摘要和标记为 AI 摘要的文献不参与评分。待完成：人工标注集阈值校准。**能力边界**：锚点驱动（以 `[@citeKey]` 为锚点抽句），只评"已有引用↔文献"的匹配度，不检测"该有引用却无引用"的缺引用情形（间接兜底见 design/feature-lint.md） |
-| FR-LINT-09 | `lint init` 引导终端运行 verify | P1 | lint init 返回的 next_steps 指引终端命令 |
-| FR-LINT-10 | 事前指导（撰写硬性规定） | P0 | `manuscript-spec.yaml` 字段定义可执行要求与写作偏好，顶部十条规定指导所有文种的起草与修订。根 `AGENTS.md` 提示必读，`.litkit/AGENTS.md` 按任务指向技能。`verify` 检查可执行规则 |
+| FR-LINT-01 | 项目初始化与升级 | P0 | `init` 生成项目配置、库、规范与技能。实证、综述、质性支持 zh/en，书稿、标书支持 zh。不支持的组合写盘前报错。刷新可预览，默认保留自定义模板，始终保护密钥、模型配置和已有研究事实表 |
+| FR-LINT-02 | 中文表达检查 | P1 | 确定性标点错误给位置和修改建议。冗余、句式和用词结合语境复核，不从词频推断作者身份 |
+| FR-LINT-03 | 英文表达检查 | P1 | 用英文正反例验证已支持的格式和措辞规则。未覆盖的语法、时态和冠词列入写作指导或人工清单 |
+| FR-LINT-04 | 可解释的规则 | P0 | 规则共用注册表，声明适用语言、文种、阶段及自动、半自动或人工方法。区分规则方法与实际严重度。问题包含文件、行号、规则号、问题和修复建议 |
+| FR-LINT-05 | 按实际范围核验 | P0 | `chapter` 允许单章缺少其他章节，`draft` 可留待引证，`final` 必须清零。多章 `--aggregate` 保留原始位置。显式选查要披露未执行原因。零条适用规则不得返回 pass，局部通过不代表整稿通过 |
+| FR-LINT-06 | 人工核实 | P1 | `manualChecklist` 区分通用提醒和本次待核事项。提醒不自动判失败。统计依据、缺引用、相反证据和适用范围由作者核实 |
+| FR-LINT-07 | 生效的项目规范 | P0 | `spec show/validate/diff` 与核验、修稿按同一文种和语言选规范。报告披露项目文件或内置预设、模式及范围。项目中显式选错规范时不得悄悄套用默认值写回或宣告严格通过。字数、章节、引用及等级改动立即生效 |
+| FR-LINT-08 | 可选引用相关性评分 | P1 | 仅显式请求且配置启用时发送必要的引用句与摘要。缺摘要、AI 摘要不评分。人工概述如参与评分，须标明比对的是概述。成功模型数低于 min_models（默认 2）不出分，否则按 weight 加权。区分低分、分歧、跳过与失败并提示复核。句子、摘要、模型、提示版本变化须使旧分失效 |
+| FR-LINT-09 | 初始化后指引 | P1 | 沿用 `init` 与 `lint init` 已有入口，指向对应文种规范与核验命令 |
+| FR-LINT-10 | 事前指导 | P0 | 根 AGENTS.md 提示先读对应规范的十条规定，项目指南按任务指向技能。区分写作偏好和可执行要求，verify 仅检查实际实现的规则 |
+| FR-LINT-11 | 安全修稿 | P0 | `fix` 不改变数值、比例、单位、比较关系、标识符、引文归属和代码。语义有歧义时只提示。预览可定位变动且不写回，备份冲突不覆盖，重复执行无新增改动 |
+| FR-LINT-12 | 引用完整性和撤稿核查 | P0 | 按规范化句柄查库，按 DOI 核对撤稿，区分已撤稿、未检出、查询失败和未查。已撤稿却用作支撑时阻断。尚未核验的标识符、未知或跳过的必要检查在严格模式下要求人工复核，保留原因与条目 |
+| FR-LINT-13 | 文末编号与稿外证据 | P1 | endnote 模式检查条目编号连续、重复及缺项，单列无法回查的条目。无内联锚点时声明未核对论断关系，提示使用稿外证据表 |
+| FR-LINT-14 | 逐句查证与研究事实 | P0 | 写作指引沿用可选研究事实表与 citation-audit 技能，交由作者核对。关键本研究结果能定位分析输出，外部论断能定位版本、摘要或原文位置和未决问题。无依据时补证、收窄或删除，禁止为过门禁补造数字、引文或伦理信息 |
 
-### 4.5 FR-LIB 本地文献库
+### 4.6 FR-LIB 本地文献库
 
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
 | FR-LIB-01 | SQLite 存储论文元数据与摘要 | P0 | search、lib add 和 manuscript 反查默认要求摘要，显式 `--allow-no-abstract` 可放宽。手动批量导入使用事务 |
-| FR-LIB-02 | 增删查接口（CLI） | P1 | 可按 DOI/title/关键词查询；`lib list` / `lib rm` |
-| FR-LIB-03 | 库文件位置跟随工作目录 | P0 | `WORK_DIR/.litkit/litkit.db`；删除工作目录即删除库（无 TTL）。**工作目录默认当前目录；`.env` 只在当前目录查找，不向父级溯源**。`.env` 中的相对工作目录锚定到该 `.env` 所在目录（进程环境变量仍按 CWD 解析）。**测试固化目录：`e:\Codes\litkit\workspace`** |
-| FR-LIB-04 | 本地 keyword 检索 | P1 | 当前为 LIKE 检索（标题/摘要/作者姓名，通配符转义）；FTS5+中文分词为二期 |
-| FR-LIB-06 | 引用标识 cite_key | P0 | 3 字母 a-zA-Z 唯一（空间耗尽升 4/5 字母）；入库自动分配；查询大小写不敏感；AI 引用与引用标记的唯一入口 |
-| FR-LIB-07 | 引用标记 paper_refs | P1 | 记录"哪句话引用哪篇文献"（cite_key + 句子指纹 + 手稿）；同句重复引用幂等 |
+| FR-LIB-02 | 本地查询与维护 | P1 | `lib get` 按键查询，`lib search` 可按规范化 DOI、PMID、arXiv ID 或关键词定位，无需重复联网。支持 list、stats、path、rm |
+| FR-LIB-03 | 库跟随工作目录 | P0 | 默认当前目录的 `.litkit/litkit.db`，不向父目录继承。项目间隔离，配置解析见 FR-CONFIG-02。使用独立临时目录测试 |
+| FR-LIB-04 | 本地关键词检索 | P1 | 中文词、标题、摘要、作者及含通配字符的字面量可检索。依据实测规模和漏检情况再评估 FTS5 |
+| FR-LIB-06 | 稳定的项目内 citeKey | P0 | 沿用 3 至 5 位英文字母，大小写不敏感。复查同一版本复用键，删除后旧稿中的键不能指向另一篇。跨项目交换以完整元数据核对身份 |
+| FR-LIB-07 | 引用句与文献关系 | P0 | 按手稿更新引用索引，同句同引幂等。小数、区间和英文句点不应截断或串句。表格和一处多引均可回查，索引与评分使用同一原句 |
+| FR-LIB-08 | 保护已核实元数据 | P0 | 原始摘要、人工整理、AI 生成、缺失及未知来源可区分。未经明确替换不以概述覆盖原摘要，不因稀疏更新丢作者。删除前提示已索引的引用影响，文件清理受 FR-FETCH-04 约束 |
 
-### 4.6 FR-CACHE 缓存（已并入 FR-LIB）
+### 4.7 FR-CACHE 缓存（已并入 FR-LIB）
 
-搜索结果不再使用独立 JSON 缓存与 TTL：检索结果直接 upsert 进本地文献库（SQLite），
-库生命周期由工作目录决定（删除工作目录即删除库）。原 FR-CACHE 需求去向：
+检索结果保存在项目库，无独立搜索缓存与 TTL。FR-CACHE-01 和 FR-CACHE-02 按 FR-LIB-01/06/08 与 FR-SEARCH-02 验收，存储键不能单独证明同文。FR-CACHE-03、FR-CACHE-04、FR-CACHE-05 的独立缓存目录、过期和管理命令已取消。
 
-| 原需求 | 去向 |
-|---|---|
-| FR-CACHE-01 搜索结果自动缓存 | FR-LIB-01（检索结果自动入库，重复检索按 dedup_key 去重更新） |
-| FR-CACHE-02 缓存键确定性 | dedup_key（DOI > title+第一作者签名 > paper_id）；检索层内存去重仍为 DOI→title→id |
-| FR-CACHE-03 默认 TTL 24h 可覆盖 | 删除（无 TTL） |
-| FR-CACHE-04 缓存目录 WORK_DIR/.litkit_cache | FR-LIB-03（WORK_DIR/.litkit/litkit.db） |
-| FR-CACHE-05 `cache list` / `cache clear` | `litkit lib list` / `litkit lib rm <cite_key>` |
-
-### 4.7 FR-IFACE 接口
+### 4.8 FR-IFACE 接口
 
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
-| FR-IFACE-01 | CLI 为唯一接口 | P0 | 全部功能可经 CLI 完成；输出 JSON |
-| FR-IFACE-02 | 输出精简（AI-first） | P0 | search/lib 默认返回 PaperSummary（citeKey/title/firstAuthor/year/abstract）；`--full` 返回完整元数据。降低 AI agent 上下文噪声 |
+| FR-IFACE-01 | CLI 为唯一接口 | P0 | 业务结果写 stdout JSON，诊断走 stderr。参数错误退出 2，运行或检查失败退出 1，部分源失败退出 3。`--json-errors` 的错误分类与进程退出码一致 |
+| FR-IFACE-02 | 精简且足以判断下一步 | P0 | 检索与列表以 citeKey、title、firstAuthor、year、abstract 为核心。按需保留文类、刊名、摘要性质、正式版关联等有用信号。空键表示不可直接引用。完整元数据经 `--full` 或按键取回 |
+| FR-IFACE-03 | 核验结论的边界 | P0 | `fix_and_rerun` 退出 1，`manual_review` 普通模式退出 0、严格模式退出 1，`pass` 仅表示本次范围内的检查通过。输出需区分未查、待复核和错误。不能把排版成功或高分解释为学术结论已证实 |
 
-### 4.8 FR-CONFIG 配置
+### 4.9 FR-CONFIG 配置
 
 | ID | 需求 | 优先级 | 验收标准 |
 |---|---|---|---|
 | FR-CONFIG-01 | 所有密钥经统一配置入口读取，禁止硬编码 | P0 | 静态扫描强制 |
-| FR-CONFIG-02 | .env 自动发现（ENV_FILE > WORK_DIR > CWD > 项目根） | P0 | 按序查找；**仅项目级 .env，不读取全局配置**；进程环境变量优先于 .env |
+| FR-CONFIG-02 | 项目配置发现 | P0 | 依次查显式 LITKIT_ENV_FILE、进程指定的 WORK_DIR 下 .env、当前目录 .env。显式文件不可用时报错。不查父级或全局。进程值优先，文件内相对目录以该文件为基准，进程相对目录以当前目录为基准 |
 | FR-CONFIG-03 | 提供 .env.example 模板 | P0 | 列出全部可选 key |
-| FR-CONFIG-04 | 写作语言模式默认 zh | P0 | 可用 --lang 覆盖 |
+| FR-CONFIG-04 | 写作语言 | P0 | 显式 --lang 优先，其次语言配置、唯一匹配的项目规范，最后回落 zh。多份规范有歧义时提示选择 |
 
 ## 5. 非功能需求
 
@@ -229,19 +211,23 @@ litkit 是一个面向**国内学术写作场景**的论文工具包：检索文
 
 | ID | 需求 | 度量 |
 |---|---|---|
-| NFR-PERF-01 | 多源搜索并发执行 | 总耗时 ≈ 最慢源 |
-| NFR-PERF-02 | 检索结果入库 | 单次检索去重入库 < 100ms 附加耗时 |
+| NFR-PERF-01 | 多源并发 | 用可控的慢源与快源验证请求重叠，超时后仍返回已完成结果 |
+| NFR-PERF-02 | 入库耗时可复测 | 同一参考环境分别测空库和万条库，每批 30 条，区分新增和更新。记录 Go 版本、硬件、耗时中位数和 P95。原 100 ms 作为空库中位数优化目标，避免以牺牲身份核对换取速度 |
 | NFR-PERF-03 | 单源超时不阻塞整体 | 单源失败归入 errors |
-| NFR-PERF-04 | 每源稳定检索速率 | 单源 ≥ 10 次/分钟且不限速（不触发上游 429 / IP 封禁） |
+| NFR-PERF-04 | 按源控制发送速率 | 用本地模拟服务检查首次、多阶段和重试请求的间隔与突发上限。线上 429 记录为可观测事件，不能要求共享额度永不受限 |
 
 ### 5.2 NFR-REL 可靠性
 
 | ID | 需求 | 度量 |
 |---|---|---|
-| NFR-REL-01 | 上游 429/403 自动退避 | 指数退避 + 随机抖动重试；Semantic Scholar 等实现重试降级 |
-| NFR-REL-02 | 上游不可达优雅返回空 | 不抛异常中断 |
-| NFR-REL-03 | 缓存损坏不影响运行 | 读取/加载均容错 |
-| NFR-REL-04 | 每源全局限速器 | 令牌桶按源合规间隔限速；并发被收敛，突发被平滑，不直接打满上游 |
+| NFR-REL-01 | 区分拒绝与瞬时失败 | 429、503 有界退避并加抖动。一般 403 直接报告，明确支持匿名的降级见 FR-SRC-05 |
+| NFR-REL-02 | 上游不可达优雅降级 | 单源失败归入 errors，不抛异常中断；403/超时不得静默伪装成 0 结果 |
+| NFR-REL-03 | 保护持久数据 | 临时缓存损坏时可重建。项目库、规范或还原映射损坏时明确报错，保留原件，禁止静默换空库 |
+| NFR-REL-04 | 按源限速 | 同次调用的同源请求共用限速预算，包含反查、分页和重试，明确进程之间的限制 |
+| NFR-REL-05 | 重试不拖垮整体检索 | `Retry-After` 等待受本次剩余检索预算约束；不得因单源限流耗尽整体超时并误报为 timeout |
+| NFR-REL-06 | 瞬时网络错误有限重试 | 幂等 GET 的超时/连接重置等瞬时错误有有限重试，与 429 重试分离 |
+| NFR-REL-07 | 可选凭据 | 无 key 支持基础查询。启用凭据后验证请求使用正确的身份及预算，不保证特定提速倍数 |
+| NFR-REL-08 | 额度与联系信息 | 仅使用用户主动配置的联系信息发送给相应平台。额度耗尽时快速报告平台与原因，不伪造联系地址 |
 
 ### 5.3 NFR-SEC 安全
 
@@ -249,6 +235,8 @@ litkit 是一个面向**国内学术写作场景**的论文工具包：检索文
 |---|---|---|
 | NFR-SEC-01 | 禁止硬编码 API key | 静态扫描 + CI 强制 |
 | NFR-SEC-02 | .env 不入库 | .gitignore 覆盖 |
+| NFR-SEC-03 | 外发边界 | 普通核验不得调用评分模型。区分联网查 DOI 和外发稿件片段，说明接收方与数据范围。评分仅用必要句段和摘要，不发送整稿或研究事实表。显式代理配置无效时停止相应外呼 |
+| NFR-SEC-04 | 输出脱敏 | stdout、stderr、检索记录和核验报告均不得含密钥、代理口令或带凭据的 URL。以合成标记覆盖配置解析失败与网络报错 |
 
 ### 5.4 NFR-MAINT 可维护
 
@@ -266,115 +254,73 @@ litkit 是一个面向**国内学术写作场景**的论文工具包：检索文
 | NFR-COMP-01 | 跨平台单一二进制 | Windows / macOS / Linux；无运行时依赖（goreleaser 交叉编译） |
 | NFR-COMP-02 | CLI 可被 AI shell 调用 | 帮助信息自描述，退出码语义化 |
 
-## 6. 技术栈（Go）
+## 6. 技术边界
 
-| 层 | 选型 | 说明 |
-|---|---|---|
-| 语言 | Go 1.26（2026-02 发布，当前最新稳定版） | 静态类型、编译期检查、单一二进制；1.27（2026-08 发布）后可评估升级 |
-| CLI | spf13/cobra v1.9+ | 子命令、自动帮助生成、shell 补全 |
-| HTTP | net/http（标准库） | 零依赖；超时/重试自封装 |
-| XML/Atom | encoding/xml（标准库） | arXiv Atom / PubMed EUtils |
-| HTML | 标准库正则/xml（goquery 依赖已移除） | 需 HTML 抓取的源（预留，二期） |
-| 引用渲染 | CSL 引擎（citeproc-js，goja 内嵌）+ BibTeX/RIS | 内置 GB/T 7714—2025 / APA / IEEE 样式；preview/草稿视图为独立 Go 实现 |
-| 存储 | modernc.org/sqlite v1.54+ | 纯 Go（无 CGO），SQLite 3.53，FTS5 内建，交叉编译友好 |
-| .env | joho/godotenv | .env 文件解析 |
-| 并发/限速 | goroutine + errgroup + golang.org/x/time/rate | 多源并发检索，单源失败隔离；每源令牌桶限速 |
-| 模板嵌入 | go:embed | lint 模板 + CSL 文件编译进二进制 |
-| docx | Pandoc（外部二进制，可选） | 缺失时仅 docx 不可用 |
-| 构建/发布 | goreleaser v2.17+ | 跨平台单一二进制（Windows/macOS/Linux） |
-
-> 版本核实日期：2026-08-02（Go 1.26 / modernc.org/sqlite v1.54 / cobra v1.9 / goreleaser v2.17 均为当时最新稳定版）。
-
-> Go 单一二进制分发：模板、CSL 样式文件经 go:embed 编译进二进制，用户无需安装运行时或依赖。
+沿用 Go 单一二进制、SQLite 项目库、内嵌 CSL 与模板。实现分层见[架构](../architecture/overview.md)，精确工具链与依赖版本以 [go.mod](../../../app/go.mod) 为准。Pandoc、联网反查和外部评分按任务启用。
 
 ## 7. 接口需求
 
 ### 7.1 CLI
 
-```
-litkit init         --type empirical|review|qualitative|book|proposal --lang zh|en [--journal NAME] [--subtype NAME] [--study-facts] [--full] [--force]
-litkit init         --refresh [--dry-run] [--force]
-litkit spec         show|validate|diff [--type TYPE] [--lang zh|en]
-litkit search       <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since YEAR] [-y year] [--keep-no-abstract] [--exclude TERM,...] [--full]
-litkit metadata     <id_type> <identifier>          # doi | pmid | arxiv | title
-litkit fetch        <cite_key|doi>                  # 全文获取（Unpaywall OA → 可选 Sci-Hub 兜底）
-litkit sources
-litkit manuscript   <draft.md> [--type TYPE] [--lang zh|en] [-s style] [--preview] [--docx] [-o output_dir]
-litkit export       <papers.json> [-f bibtex|ris|text] [-s style] [--type TYPE] [--lang zh|en]
-litkit lib          add | get | list | search | rm | stats | path
-litkit lint init    [project_dir] [--force] [--type review|empirical|qualitative|book|proposal] [--lang zh|en] [--journal NAME]
-litkit verify       <manuscript> [--lang zh|en] [--mode chapter|draft|final] [--type review|empirical|qualitative|book|proposal]
-                    [--rule R2.1] [--skip R4.2] [--check CAT] [--skip-check CAT] [--report json|citation-refs]
-litkit fix          <file.md> [--rule R3.1] [--skip R2.1]
-litkit rules
-```
+[接口规范](../reference/api.md) 维护命令和参数清单。常用流程见第 3 节。新增需求在实现、帮助、接口与使用指南同步后才能列为可用能力。
 
 ### 7.2 环境变量
 
-| 变量 | 必需 | 作用 |
-|---|---|---|
-| LITKIT_SEMANTIC_SCHOLAR_API_KEY | 可选 | Semantic Scholar 速率提升 |
-| LITKIT_UNPAYWALL_EMAIL | 可选 | 全文 OA 解析必需（Unpaywall，FR-FETCH-02） |
-| LITKIT_SCI_HUB_URL | 可选 | Sci-Hub 兜底镜像（默认关闭，FR-FETCH-03） |
-| LITKIT_IEEE_API_KEY / LITKIT_ACM_API_KEY | 二期激活对应源必需 | 启用源工具 |
-| LITKIT_WORK_DIR | 可选 | 统一工作目录，**默认当前目录**（不向父级继承）。`.env` 只在当前目录查找。库文件 `WORK_DIR/.litkit/litkit.db`。**测试固化目录：`e:\Codes\litkit\workspace`**（库文件、输出文件落于此） |
-| LITKIT_ENV_FILE | 可选 | 显式 .env 路径 |
-| LITKIT_LANG | 可选 | 默认写作语言模式（zh/en） |
-| LITKIT_DEFAULT_MAX_RESULTS / LITKIT_DEFAULT_RECENT_YEARS / LITKIT_DEFAULT_SEARCH_MODE / LITKIT_SEARCH_TIMEOUT_MS | 可选 | 检索默认值：每源条数（5）/ 最近年数（3）/ 检索等级（tiab）/ 整体超时（60000ms） |
-| LITKIT_SEARCH_SOURCES / LITKIT_SEARCH_EXCLUDE_SOURCES | 可选 | 默认检索源白名单 / 排除源（逗号分隔；显式 `-s` 完全覆盖；未知源告警忽略，过滤后为空报错） |
-| LITKIT_HTTP_TIMEOUT_MS | 可选 | 单请求超时（默认 15000） |
-| LITKIT_HTTP_RETRIES | 可选 | 429/5xx 重试次数（默认 2） |
-| LITKIT_PROXY_URL | 可选 | 显式代理（http/https/socks5）；设置后所有外呼（检索源/元数据反查/全文获取/LLM 评分）统一走代理；不设置则直连并尊重标准 HTTPS_PROXY 环境变量 |
-| LITKIT_LLM_API_KEY / LITKIT_LLM_BASE_URL / LITKIT_LLM_TIMEOUT_MS | 引用评分可选 | LLM 评分全局回落凭据/endpoint/超时；按模型 `LITKIT_LLM_API_KEY_<模型ID大写>` 优先 |
+项目级配置项见[现行接口](../reference/api.md)及[配置示例](../../../app/.env.example)。待接入的 `LITKIT_OPENALEX_API_KEY` 与 `LITKIT_CONTACT_EMAIL` 只用于可选额度与联系标识。接入时须覆盖默认检索、对应反查、错误脱敏与禁用路径，未接入前不指导用户设置。
 
-## 8. 平台能力矩阵（国内可达性视角）
+## 8. 平台能力矩阵
 
-> 详见 [`.harness/specs/reference/platform-matrix.md`](../reference/platform-matrix.md)；与 `litkit sources` 输出保持一致；M2 验收要求与实测一致。
+[平台矩阵](../reference/platform-matrix.md) 区分注册、默认参与、实际检索范围和候选通道。用 `litkit sources` 核对本次项目配置。真实可达性按日期和网络环境单列，不从注册状态推断。
 
 ## 9. 验收标准（Definition of Done）
 
-- 第 4 章 P0 需求全部满足，P1 需求满足 ≥80%
-- 平台能力矩阵与实测结果一致
-- 静态类型检查 / 单元测试 / 覆盖率门禁全部通过
-- 单元测试离线 hermetic；触网测试单独目录手动触发
-- 文档引用无断链，文档声明与实现一致
+发布须通过工程门禁与以下适用的用户场景。P0 失败逐项阻断，P1 按场景列出剩余风险，功能完成比例不能抵消错引、数据损坏或虚假通过。回归输入见[需求审查记录](../plans/review-2026-12-26.md)。
+
+| 场景 | 正向样例 | 必须拦截或说明的反例 |
+|---|---|---|
+| 检索到入库 | 固定多源样例并发、过滤、去重，按键取回相同版本 | HTTP 200 内报错、403、长 Retry-After、过滤空集、窗口截断及入库失败均能区分 |
+| 文献到引文 | 同文多标识和不同大小写只计一篇，换序后身份和元数据一致 | 同题异文、跨库同键、预印本与正式版不得混拼或丢失 |
+| 证据到写作 | 作者按原始输出或文献定位核对关键结论，保留分歧和未知项 | 数字被改写、仅有 AI 摘要、模型未评、撤稿状态未知均不可当作证据已确认 |
+| 分章到整稿 | 单章可独立核验，整稿能定位文件和行，标书单列文末编号 | 未闭合引用、表格或附录遗留占位、零规则执行、失效规范均不得静默严格通过 |
+| 修订到交付 | 修稿复跑无新增修改，成稿与交换文件条目一致，同批还原可比对 | 比例、效应方向、引用归属不变。未解决引用不写严格排版产物，不误删其他项目文件 |
+| 隔离与退化 | 无 key、无模型、无 Pandoc 时本地录入、核验和 Markdown 排版仍可完成 | 未执行的外部检查保留未确认状态，不泄露凭据，不把网络失败当作无证据 |
+
+- 固定正反例离线运行，关键交叉流程必须验证进程退出码、JSON、数据库及落盘内容。静态检查、单测、覆盖率 ≥60%、架构和接口同步门禁均需通过。
+- 真实源测试单独执行，记录时间、来源、有效条件、失败及局限。源的覆盖范围变化须更新矩阵、帮助和技能。
 
 ## 10. 约束与假设
 
 ### 10.1 约束
 
-- **C1 中文优先**：默认写作语言模式 zh；en 为第二模式
-- **C2 摘要工作流**：检索与入库仅基于元数据与摘要（不依赖 PDF）；检索结果默认要求摘要（无摘要论文默认过滤，`--keep-no-abstract` 显式保留）；全文获取（FR-FETCH）为按需可选能力，由 `fetch` 显式触发，不改变检索入库默认行为
-- **C3 引用标准**：中文引用遵循 GB/T 7714—2025（2026-07-01 实施），支持预印本[PP]、数据集[DS]等新文献类型
-- **C4 免费优先**：核心源公开 API；付费源为可选骨架
-- **C5 单向分层**：入口层 → 服务层 → 适配层 → 叶子层，禁止反向依赖
-- **C6 数据模型纯净**：核心数据载体不依赖任何上层模块
-- **C7 统一源抽象**：所有学术源实现统一接口
-- **C8 入库默认要求摘要**，个别命令可显式允许缺摘要入库。无摘要或标记为 AI 生成的摘要不参与引用评分。
-- **C10 授权预留**：本期不实现认证/授权，仅在接口层预留扩展点
-- **C11 开源发布**：核心代码开源（Apache-2.0）
+- **C1、C3** 中文优先，支持中英文混排。中文默认 GB/T 7714—2025，英文支持 APA 和 IEEE。项目指定样式优先于语言默认值。
+- **C2、C8** 默认检索与入库要求摘要。缺摘要默认过滤，展示和入库分别显式选择。缺摘要或 AI 摘要不参与评分。仅 `fetch` 按需下载 PDF 和抽取全文。
+- **C4、C12** 英文医学为主，中文以 Crossref、DOAJ 补充。免费公开通道优先，基础检索免个人 key。单源失败可见，其他结果仍可用。
+- **C5、C6、C7** 入口层 → 服务层 → 适配层 → 叶子层，模型不依赖上层。所有检索源实现统一接口并注册。
+- **C10、C11** 本地 CLI，核心代码以 Apache-2.0 开源。本期不引入账户与授权系统。
+- **C13** 医学预印本专用通道默认关闭。主动选择与跨源版本识别见 FR-SEARCH-14，查新提示见 FR-SRC-22。
 
 ### 10.2 假设
 
 - **A1** 用户有合法网络访问权限访问公开 API
-- **A2** 国内网络环境下，核心源（检索源 arXiv/PubMed/OpenAlex 等 + 反查源 CrossRef）可达；个别源偶发慢
-- **A3** 上游源反爬/限速策略不保证稳定
+- **A2** 网络环境与可达来源因项目而异，检索可部分成功。既有库内记录可离线核对，联网状态另列
+- **A3** 上游源反爬/限速策略不保证稳定；无 key 免费源（尤其 OpenAlex/Semantic Scholar）可能因公共配额耗尽临时 429/403
 - **A4** Pandoc 为可选外部依赖，缺失仅 docx 不可用
 - **A5** 上游 API 字段变更可能导致个别源解析异常，由触网测试尽早发现
 - **A6** 默认过滤缺摘要论文，展示和入库分别支持显式选择（FR-SEARCH-03）。
 
 ## 11. 风险与开放问题
 
-### 11.1 技术风险
+### 11.1 主要风险
 
-| 风险 | 说明 | 缓解 |
+| 风险 | 对使用者的影响 | 缓解 |
 |---|---|---|
-| 检索源无摘要能力 | 缺少可核验摘要 | 默认排除，限定显式选择（FR-SRC-19） |
-| 国内网络波动 | 部分源（arXiv/Semantic Scholar）偶发慢或不稳 | 超时隔离、降级、缓存 |
-| 上游限速波动 | arXiv 2026-02 起并发下偶发 429（官方 20/分但实测更严）；Semantic Scholar 无 key 为全用户共享池 | 每源限速器（arXiv 间隔 ≥3s）+ 指数退避重试 + 可选 key 提升档位 |
-| 上游 API 变更 | 字段变化导致解析异常 | 触网测试定期跑、解析器集中封装 |
+| 题名碰撞或不同版本混拼 | 已写好的句柄指向错误证据 | 保留独立版本，冲突可见，回归测试交换来源顺序及重复入库 |
+| 摘要转写或自动修订改变数字 | 后续核验建立在错误文本上 | 跨解析、修订、索引、导出比对定量含义和引用归属 |
+| 共享额度、网络或检索窗口受限 | 漏掉反向或早期研究 | 逐源说明失败、降级和截断，必要时调整范围或人工补查 |
+| 核验范围不明 | 局部检查被当成投稿确认 | 给出规范来源、检查范围、未决项和人工责任 |
+| 本地资料误删或外发 | 丢失原稿、证据或凭据 | 核实文件归属，保留原稿，限制外发内容，日志脱敏 |
 
 ### 11.2 开放问题
 
-- 中文文献引用（知网等）的替代路径：仅支持著录（用户手动提供元数据），不支持检索
-- 三期 LLM 引用评分的多模型组合策略（开源模型 vs API 模型、打分聚合方法、阈值标定）——由三期 POC 决定
+- 中文补充通道覆盖不足时，允许手工提供可核对的元数据。是否扩大来源以遗漏的目标研究为依据
+- 评分阈值校准（P3）取决于中英文人工标注样例，需分开报告误报、漏报和未出分，不能用模型间一致率替代人工比对

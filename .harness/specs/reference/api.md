@@ -1,7 +1,7 @@
 # 接口规范 — litkit
 
 ---
-last_updated: 2026-11-18
+last_updated: 2026-12-26
 status: active
 owner: litkit-core
 ---
@@ -29,7 +29,7 @@ litkit search <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since 
 |---|---|---|
 | `-s, --sources` | 逗号分隔源列表（`litkit sources` 查看） | 全部默认源（受 `.env` 白名单/排除配置影响） |
 | `-n, --max-results` | 每源最大条数 | 5 |
-| `--mode` | 检索等级：`tiab`（题目+摘要+关键词）\| `full`（全文）；支持区分等级的源：pubmed / arxiv / openalex | `tiab`（`LITKIT_DEFAULT_SEARCH_MODE`） |
+| `--mode` | `tiab` 按源支持的题名、摘要与关键词查询，`full` 扩大检索字段。仅 pubmed、arxiv、openalex 区分两档 | `tiab`（`LITKIT_DEFAULT_SEARCH_MODE`） |
 | `--years` | 最近 N 年；`0`=不限 | 3（`LITKIT_DEFAULT_RECENT_YEARS`） |
 | `--since` | 显式起始年份（含），优先于 `--years` | 无 |
 | `-y, --year` | 按著录年份精确过滤，优先于 `--since` 和 `--years`。限定时间范围时排除年份未知的记录 | 无 |
@@ -41,20 +41,20 @@ litkit search <query> [-s sources] [-n N] [--mode tiab|full] [--years N|--since 
 | `--full` | 输出完整元数据 + 完整错误（默认精简视图，FR-IFACE-02） | 关 |
 
 > 远程与本地检索均仅 keyword 模式（FR-SEARCH-07）。
-> 多词检索按词项 AND 拆词组合（不把整串当短语）；已含引号/布尔语法的检索词原样下发。
+> 分词、引号和布尔语法因适配器而异。复杂查询应按源核对实际字段，见[平台矩阵](platform-matrix.md)。
 > `errors` 默认精简为失败类型（`timeout` / `rate limited` / `HTTP <码>`），完整错误需 `--full`（FR-IFACE-02）。
 > **检索词语言**：英文源（arxiv/pubmed/openalex/semantic_scholar）用英文关键词；中文文献用 `-s crossref,doaj` 配中文关键词（FR-SRC-20/21）。
-> **检索等级**：默认 `tiab`（题目+摘要+关键词），全文检索 `--mode full`（FR-SEARCH-12）；**时间范围**默认最近 3 年（FR-SEARCH-13）。
+> `--mode full` 不保证检索全文，也不下载论文。`--full` 只展开输出。默认近 3 年（`LITKIT_DEFAULT_RECENT_YEARS`）。
 > 检索按注册表源名字典序合并，优先核对 DOI、PMID、arXiv ID。强标识符冲突时不自动合并，缺失时结合题名和首位作者判定。通常取首个非空值，优先保留非 AI 摘要和更完整的相容作者列表，再对合并结果执行排除词筛查。无摘要能力的源须指定源名并显式启用保留或入库选项。
 > **探索模式**：`--no-store` 只返回结果不入库，适合拿不准检索词时试跑，避免弱相关文献污染文献库。
 > **无摘要过滤下推**：默认丢弃无摘要论文时，pubmed（`hasabstract`）、openalex（`has_abstract:true`）、
 > crossref（`has-abstract:true`）在服务端先过滤，避免「先按 `-n` 截断再本地过滤」导致整源为空。
-> **默认源**：`biorxiv` / `medrxiv` 无关键词检索端点（只能拉最近批次本地过滤），默认不参与检索，需 `-s` 显式指定。
+> `biorxiv`、`medrxiv` 仅对近期批次做本地筛选。可显式指定 `-s` 或加入项目白名单。arXiv 默认参与。核对单篇文献的版本与发表状态。
 
 输出：`{ total, sourceResults, filteredNoAbstract?, errors, papers[] }`
 
-`sourceResults` 为过滤前每源命中数；`total` / `papers` 为去重且过滤后结果。
-`total=0` 且 `filteredNoAbstract>0` 表示命中但全无摘要被剔除，不是检索失败。
+默认 `sourceResults` 统计各源返回并经过年份筛选的候选数，`--full` 展开为候选数组。它不代表平台总命中数。`total` 与 `papers` 对应合并过滤后的结果。
+`filteredNoAbstract` 仅计合并后本地剔除的无摘要条目。还需检查排除词、时间窗口与 `errors`。当前有少数失败误报空结果的[已知情形](../plans/review-2026-12-26.md)。
 
 ```
 litkit init --type review|empirical|qualitative|book|proposal --lang zh|en [--force] [--journal NAME] [--subtype NAME] [--study-facts] [--full]
@@ -347,13 +347,13 @@ R5.6 启用或明确请求评分时，按文件重建本地引用索引，含表
 - `recentRatio`：`within5 / total`（近 5 年文献占比）
 - `note`：仅 `over5>0` 时输出，说明时效"仅报告，非建议替换"（经典或奠基性文献可按需保留）
 
-违规：距今 > `max_age_years`（默认 10）的逐篇报 R5.8；距今介于 `warn_age_years` 与 `max_age_years` 之间的按篇数聚合提示一条 R5.8（附近 5 年占比）。两者均属 S 类（仅人工复核，不阻断）。
+违规：距今 > `max_age_years`（默认 10）的逐篇报 R5.8；距今介于 `warn_age_years` 与 `max_age_years` 之间的按篇数聚合提示一条 R5.8（附近 5 年占比）。两者均属 S 类，默认提示复核，严格模式下需复核也会退出 1。
 
 | exitHint | 含义 |
 |---|---|
-| `pass` | 全部通过 |
+| `pass` | 在本次选定范围内未报告需处理的问题。确认规则在所选模式下适用，另核对证据支持程度 |
 | `fix_and_rerun` | 有 error 级违规，修复后重跑 |
-| `manual_review` | 仅需人工复核（M 类提示） |
+| `manual_review` | 有 warning 或具体待核事项。通用人工清单本身不会触发此结论 |
 
 退出码：`0` = 通过或仅需人工复核；`1` = 有 error 级违规需修复，或 `--strict` 下需人工复核。
 

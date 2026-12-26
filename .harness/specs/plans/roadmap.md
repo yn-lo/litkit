@@ -1,12 +1,21 @@
 # 开发计划 — litkit
 
 ---
-last_updated: 2026-11-18
+last_updated: 2026-12-26
 status: active
 owner: litkit-core
 ---
 
-> 里程碑按依赖顺序排列。每个里程碑有明确范围、产出与验收标准（对应 PRD 的 FR 编号）。
+## 下一轮交付顺序
+
+以[需求审查](review-2026-12-26.md)的反例先写失败测试，再改实现。发布条件见 [PRD 第 9 节](../requirements/PRD.md)。以下按依赖和潜在损失排序，历史里程碑的“完成”只表示功能已落地。
+
+| 顺序 | 交付目标 | 退出条件 |
+|---|---|---|
+| 1 | 保护原稿、项目文件和凭据 | 报告第 1 至 3 项通过。修稿不改定量含义或引文归属，不删除来源不明的 PDF，错误输出无敏感值 |
+| 2 | 保护文献身份、原文和版本 | 第 4 至 6、10 至 11 项通过。同题异文、预印本、稀疏记录与跨项目短键在查询、入库、排版和交换时不串用 |
+| 3 | 让失败与漏检可见 | 第 7 至 9 项通过。检索失败不报空，引用损坏不写严格成稿，零规则执行不通过，参数错误返回正确退出码。单章检查与整稿核验范围明确 |
+| 4 | 改善查证与交接 | 逐源记录检索范围，补本地标识符查询、标书文末核查和模型复核提示。用代表性样例验证再考虑新通道、中文索引或评分校准 |
 
 ## M1 项目骨架
 
@@ -17,12 +26,12 @@ owner: litkit-core
 | Go ≥ 1.26 工程初始化（go.mod / golangci-lint / go test / goreleaser） | NFR-MAINT-01 |
 | CLI 框架（cobra 子命令骨架，`--help` 自描述） | FR-IFACE-01 |
 | config 模块（.env 发现、密钥读取、LITKIT_ 前缀） | FR-CONFIG-01/02/03 |
-| models：Paper / Author / SearchResult | C5 数据模型纯净 |
+| models：Paper / Author / SearchResult | C6 数据模型纯净 |
 | utils：网络（超时/重试）、日志、文本工具 | NFR-PERF-03 |
 
 **产出**：可运行 `litkit --help`；CI 门禁（gofmt/golangci-lint/go vet/go test/coverage）就绪。
 
-**验收**：`litkit --help` 输出全部子命令；`litkit sources` 返回空源表（待 M2 注册）。
+**验收**以 `litkit --help` 查看命令，`litkit sources` 与实际注册表一致。
 
 ## M2 检索与本地文献库
 
@@ -34,14 +43,14 @@ owner: litkit-core
 | internal/util/ratelimit：每源令牌桶（x/time/rate）+ 429/503 指数退避重试 | NFR-PERF-04、NFR-REL-01/04 |
 | internal/sources/registry.go：源注册表 | FR-SRC-18 |
 | 源适配：arXiv、PubMed、OpenAlex | FR-SRC-02/03/06 |
-| 源适配：bioRxiv/medRxiv、Semantic Scholar | FR-SRC-04/05 |
-| core/search：并发检索、单源失败隔离、三级去重、无摘要过滤 | FR-SEARCH-01/02/03/06 |
+| 源适配 bioRxiv、medRxiv 近期批次，Semantic Scholar、Crossref、DOAJ | FR-SRC-04/05/20/21 |
+| core/search 并发检索、单源失败隔离、文献身份核对、无摘要过滤 | FR-SEARCH-01/02/03/06 |
 | internal/storage：SQLite 文献库（schema/*.sql、dedup upsert、cite_key、paper_refs） | FR-LIB-01/02/03/06/07 |
 | core/search 入库回填 cite_key；`litkit search` / `litkit lib` / `litkit sources` | FR-LIB-01/06、FR-SEARCH-03/04 |
 
 **产出**：`litkit search "关键词"` 返回跨源去重结果并自动入库；`litkit lib list` 可查看引用标识。
 
-**验收**：对 5 个默认源逐一实测（触网），平台能力矩阵与实测一致（PRD 第 8 章）；每源连续 10 次检索无 429/封禁（NFR-PERF-04）。
+**验收**按[平台矩阵](../reference/platform-matrix.md)逐源核对。离线验证失败隔离、限速间隔、重试预算和已知文献召回。触网抽查单独记录网络条件与实际结果。
 
 ## M3 元数据与引用（已完成）
 
@@ -70,9 +79,9 @@ owner: litkit-core
 | internal/lint：ManuscriptSpec 解析/校验、`.litkit/` 生成、写作要求与偏好（spec YAML 字段） | FR-LINT-01/07/10 |
 | templates/：manuscript-spec.yaml（含写作要求与偏好）、verifier_models.json、AGENTS.md（使用地图）、skills/（litkit / academic-style / manuscript-format / citation-audit / observational-study） | FR-LINT-01/06/10 |
 | `litkit init`：--type review/empirical/qualitative/book/proposal（preset 阈值）、--lang zh/en、--journal NAME（目标期刊）、--force | FR-LINT-01/09 |
-| zh 规则集实现（全半角/引号/句式冗余/的地得/AI 痕迹） | FR-LINT-02/04 |
-| en 规则集实现（语法/时态/冠词/措辞/AI 痕迹） | FR-LINT-03/04 |
-| `litkit verify`：--lang/--type/--mode/--rule/--skip，46 条规则（30A+16S），三维过滤（lang x type x mode），三值 exitHint | FR-LINT-05 |
+| 中文规则与措辞复核提示 | FR-LINT-02/04 |
+| 英文规则与人工语法复核边界 | FR-LINT-03/04 |
+| `litkit verify` 按语言、类型和模式过滤规则，报告实际检查范围与 exitHint | FR-LINT-05、FR-IFACE-03 |
 
 > 已落地（M4 一期前段）：internal/lint 服务层 + `.litkit/` 基础设施 + skills 分发 + init 全参数。
 > 已落地（M4 一期后段）：verify 规则函数注册表（A/S/M 分类执行，规则单套按 langs x types 过滤）；
@@ -101,7 +110,7 @@ owner: litkit-core
 > 已落地：app/.goreleaser.yml（linux/darwin/windows × amd64/arm64，版本经 ldflags 注入
 > internal/buildinfo，snapshot 构建验证通过）；CI 部署 .github/workflows/ci.yml（替换
 > registration/link 两个占位为 .harness/constraints/sync 检查器，docs job 补 setup-go）；
-> sync 检查器（CLI/api.md 清单一致 + AGENTS.md/.harness 断链检查，已并入本地 gate 第 8 项）；
+> sync 检查器（CLI/api.md 清单一致 + AGENTS.md/.harness 断链检查，已并入本地 gate 第 7 项），
 > README / LICENSE（Apache-2.0）/ CONTRIBUTING。
 
 **产出**：可安装、CI 全绿、文档一致。
@@ -110,7 +119,7 @@ owner: litkit-core
 
 ## M7 本地库中文检索与二期源（二期）
 
-**范围**：本地库 FTS5 中文分词检索；二期源适配（dblp、Zenodo、IEEE/ACM）。不引入 embedding（语义检索已砍除，见 PRD 非目标）。
+**范围**按中文样本漏检和库规模实测决定是否启用 FTS5。Zenodo、IEEE/ACM 仅为候选。优先解决现有 DOI、PMID、arXiv ID 的本地查询。
 
 | 任务 | 对应 FR |
 |---|---|
@@ -139,9 +148,9 @@ owner: litkit-core
 
 **产出**：`litkit verify --report citation-refs` 输出引用句-文献相关性评分与建议。
 
-**验收**：多模型评分一致率达标；增量缓存命中率 ≥80%（避免重复打分）；阈值经人工标注集校准。
+**验收**按人工标注分开报告误报、漏报、分歧与未出分。相同输入命中缓存，句子、摘要、模型或提示版本变化后重评。得分不能替代原文核对。
 
-## 优先级速览
+## 历史里程碑对应关系
 
 | 里程碑 | PRD 覆盖 | 依赖 | 阶段 |
 |---|---|---|---|
@@ -151,4 +160,4 @@ owner: litkit-core
 | M4 lint | FR-LINT（除 08） | M1 | 一期 |
 | M6 发布 | NFR | M3/M4 | 一期 |
 | M7 本地库中文检索与二期源 | FR-LIB-04、FR-SRC-07/08 | M2/M3 | 二期 |
-| M8 LLM 引用评分 | FR-LINT-08 | M4 | 三期 |
+| M8 引用评分与阈值校准 | FR-LINT-08 | M4 | 评分已可选，校准待验证 |
